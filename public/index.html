@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>inline-talk</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div>
+          <h1>inline-talk</h1>
+          <p id="repoMeta">Loading repository...</p>
+        </div>
+        <div class="toolbar">
+          <button id="refreshButton" type="button">Refresh</button>
+          <button id="openOnlyButton" type="button" class="is-active">Open</button>
+          <button id="allCommentsButton" type="button">All</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="files-panel">
+          <div class="panel-header">
+            <span>Files</span>
+          </div>
+          <div id="fileList" class="file-list"></div>
+        </aside>
+
+        <section class="editor-panel">
+          <div class="panel-header editor-header">
+            <span id="activeFile">Select a file</span>
+            <span id="lineCount"></span>
+          </div>
+          <div id="editor" class="editor empty-state">
+            Pick a file from the left to start reviewing.
+          </div>
+        </section>
+
+        <aside class="comments-panel">
+          <div class="panel-header">
+            <span>Comments</span>
+          </div>
+          <div id="commentsList" class="comments-list"></div>
+        </aside>
+      </main>
+    </div>
+
+    <template id="commentFormTemplate">
+      <form class="inline-form">
+        <textarea name="body" rows="3" placeholder="Write an inline comment"></textarea>
+        <div class="form-actions">
+          <button type="submit">Comment</button>
+          <button type="button" data-action="cancel">Cancel</button>
+        </div>
+      </form>
+    </template>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

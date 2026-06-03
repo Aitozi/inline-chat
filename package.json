@@ -1,0 +1,17 @@
+{
+  "name": "inline-talk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "inline-talk": "./bin/inline-talk.js"
+  },
+  "scripts": {
+    "start": "node ./bin/inline-talk.js serve",
+    "cli": "node ./bin/inline-talk.js",
+    "smoke": "node ./scripts/smoke.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

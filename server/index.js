@@ -1,0 +1,151 @@
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  addReply,
+  changeStatus,
+  createComment,
+  getComment,
+  listComments,
+} from "../src/comments.js";
+import { getDiff, getRepoInfo, getStatus, listRepoFiles, readTextFile } from "../src/git.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, "../public");
+
+const MIME_TYPES = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+export async function startServer({ repoRoot, port }) {
+  const server = http.createServer(async (request, response) => {
+    try {
+      await routeRequest({ request, response, repoRoot });
+    } catch (error) {
+      sendJson(response, 500, { error: error.message });
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  return server;
+}
+
+async function routeRequest({ request, response, repoRoot }) {
+  const url = new URL(request.url, "http://localhost");
+  if (url.pathname.startsWith("/api/")) {
+    await routeApi({ request, response, repoRoot, url });
+    return;
+  }
+  serveStatic(response, url.pathname);
+}
+
+async function routeApi({ request, response, repoRoot, url }) {
+  if (request.method === "GET" && url.pathname === "/api/repo") {
+    sendJson(response, 200, {
+      ...getRepoInfo(repoRoot),
+      status: getStatus(repoRoot),
+    });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/files") {
+    sendJson(response, 200, { files: listRepoFiles(repoRoot) });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/file") {
+    const filePath = url.searchParams.get("path");
+    if (!filePath) return sendJson(response, 400, { error: "Missing path." });
+    const content = readTextFile(repoRoot, filePath);
+    sendJson(response, 200, { filePath, content });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/diff") {
+    sendJson(response, 200, { diff: getDiff(repoRoot) });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/comments") {
+    const status = url.searchParams.get("status") ?? undefined;
+    const filePath = url.searchParams.get("file") ?? undefined;
+    sendJson(response, 200, { comments: listComments(repoRoot, { status, filePath }) });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname.startsWith("/api/comments/")) {
+    const id = decodeURIComponent(url.pathname.split("/").at(-1));
+    sendJson(response, 200, { comment: getComment(repoRoot, id) });
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/comments") {
+    const body = await readBody(request);
+    const comment = createComment(repoRoot, { ...body, author: "user" });
+    sendJson(response, 201, { comment });
+    return;
+  }
+
+  const replyMatch = url.pathname.match(/^\/api\/comments\/([^/]+)\/reply$/);
+  if (request.method === "POST" && replyMatch) {
+    const body = await readBody(request);
+    const comment = addReply(repoRoot, decodeURIComponent(replyMatch[1]), {
+      body: body.body,
+      author: body.author ?? "codex",
+    });
+    sendJson(response, 200, { comment });
+    return;
+  }
+
+  const resolveMatch = url.pathname.match(/^\/api\/comments\/([^/]+)\/resolve$/);
+  if (request.method === "POST" && resolveMatch) {
+    const comment = changeStatus(repoRoot, decodeURIComponent(resolveMatch[1]), "resolved");
+    sendJson(response, 200, { comment });
+    return;
+  }
+
+  sendJson(response, 404, { error: "Not found." });
+}
+
+function serveStatic(response, pathname) {
+  const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  const fullPath = path.resolve(PUBLIC_DIR, relative);
+  const publicRoot = PUBLIC_DIR.endsWith(path.sep) ? PUBLIC_DIR : `${PUBLIC_DIR}${path.sep}`;
+  if (fullPath !== PUBLIC_DIR && !fullPath.startsWith(publicRoot)) {
+    response.writeHead(403);
+    response.end("Forbidden");
+    return;
+  }
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    response.writeHead(404);
+    response.end("Not found");
+    return;
+  }
+  const extension = path.extname(fullPath);
+  response.writeHead(200, {
+    "content-type": MIME_TYPES[extension] ?? "application/octet-stream",
+  });
+  response.end(fs.readFileSync(fullPath));
+}
+
+function sendJson(response, statusCode, payload) {
+  response.writeHead(statusCode, {
+    "content-type": "application/json; charset=utf-8",
+  });
+  response.end(JSON.stringify(payload));
+}
+
+async function readBody(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  if (chunks.length === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
