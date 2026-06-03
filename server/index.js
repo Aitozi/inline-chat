@@ -9,7 +9,7 @@ import {
   getComment,
   listComments,
 } from "../src/comments.js";
-import { getDiff, getRepoInfo, getStatus, listRepoFiles, readTextFile } from "../src/git.js";
+import { getDiff, getRepoInfo, getReviewDiff, getReviewRefs, getStatus, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
@@ -57,15 +57,33 @@ async function routeApi({ request, response, repoRoot, url }) {
   }
 
   if (request.method === "GET" && url.pathname === "/api/files") {
-    sendJson(response, 200, { files: listRepoFiles(repoRoot) });
+    sendJson(response, 200, { files: listRepoFiles(repoRoot, readReviewQuery(url)) });
     return;
   }
 
   if (request.method === "GET" && url.pathname === "/api/file") {
     const filePath = url.searchParams.get("path");
     if (!filePath) return sendJson(response, 400, { error: "Missing path." });
-    const content = readTextFile(repoRoot, filePath);
-    sendJson(response, 200, { filePath, content });
+    const review = readReviewQuery(url);
+    const content = readTextFile(repoRoot, filePath, review);
+    sendJson(response, 200, { filePath, content, review });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/review-refs") {
+    sendJson(response, 200, getReviewRefs(repoRoot));
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/branches/search") {
+    const query = url.searchParams.get("q") ?? "";
+    sendJson(response, 200, { branches: searchBranches(repoRoot, query) });
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/review-diff") {
+    const review = readReviewQuery(url);
+    sendJson(response, 200, { files: getReviewDiff(repoRoot, review), review });
     return;
   }
 
@@ -148,4 +166,13 @@ async function readBody(request) {
   for await (const chunk of request) chunks.push(chunk);
   if (chunks.length === 0) return {};
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+function readReviewQuery(url) {
+  const mode = url.searchParams.get("mode") ?? "working";
+  return {
+    mode,
+    base: url.searchParams.get("base") ?? undefined,
+    commit: url.searchParams.get("commit") ?? undefined,
+  };
 }

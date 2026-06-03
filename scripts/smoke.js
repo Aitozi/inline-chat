@@ -10,19 +10,53 @@ import {
   listComments,
   resolveRepoRoot,
 } from "../src/comments.js";
-import { listRepoFiles, readTextFile } from "../src/git.js";
+import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile } from "../src/git.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-talk-"));
 execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
 fs.writeFileSync(path.join(dir, "sample.js"), "const value = 1;\nconsole.log(value);\n", "utf8");
+execFileSync("git", ["add", "sample.js"], { cwd: dir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "Add sample"], {
+  cwd: dir,
+  env: {
+    ...process.env,
+    GIT_AUTHOR_NAME: "inline-talk",
+    GIT_AUTHOR_EMAIL: "inline-talk@example.com",
+    GIT_COMMITTER_NAME: "inline-talk",
+    GIT_COMMITTER_EMAIL: "inline-talk@example.com",
+  },
+  stdio: "ignore",
+});
+fs.writeFileSync(path.join(dir, "sample.js"), "const value = 2;\nconsole.log(value);\n", "utf8");
+const defaultBranch = execFileSync("git", ["branch", "--show-current"], {
+  cwd: dir,
+  encoding: "utf8",
+}).trim();
+execFileSync("git", ["update-ref", `refs/remotes/origin/${defaultBranch}`, "HEAD"], {
+  cwd: dir,
+  stdio: "ignore",
+});
 
 assert.equal(fs.realpathSync(resolveRepoRoot(dir)), fs.realpathSync(dir));
 assert.deepEqual(listRepoFiles(dir), ["sample.js"]);
 assert.equal(readTextFile(dir, "sample.js").includes("console.log"), true);
+assert.deepEqual(listRepoFiles(dir, { mode: "base", base: defaultBranch }), ["sample.js"]);
+assert.equal(readTextFile(dir, "sample.js", { mode: "commit", commit: "HEAD" }).includes("value = 1"), true);
+const refs = getReviewRefs(dir);
+assert.equal(refs.commits.length, 1);
+assert.equal(refs.branches.includes(defaultBranch), true);
+assert.equal(refs.branches.includes(`origin/${defaultBranch}`), true);
+const diff = getReviewDiff(dir, { mode: "base", base: defaultBranch });
+assert.equal(diff.length, 1);
+assert.equal(diff[0].path, "sample.js");
+assert.equal(diff[0].additions, 1);
+assert.equal(diff[0].deletions, 1);
+assert.equal(diff[0].hunks[0].lines.some((line) => line.type === "add" && line.newLine === 1), true);
 
 const comment = createComment(dir, {
   filePath: "sample.js",
   startLine: 1,
+  reviewTarget: { mode: "base", base: defaultBranch },
   body: "Please rename this.",
 });
 addReply(dir, comment.id, { body: "Renamed locally.", author: "codex" });
@@ -32,5 +66,6 @@ const comments = listComments(dir);
 assert.equal(comments.length, 1);
 assert.equal(comments[0].status, "resolved");
 assert.equal(comments[0].thread.length, 2);
+assert.deepEqual(comments[0].reviewTarget, { mode: "base", base: defaultBranch });
 
 console.log("smoke ok");

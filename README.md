@@ -5,6 +5,9 @@ Local pre-commit code review surface for Codex workflows.
 ## MVP
 
 - Local Web UI for browsing repo files and adding inline comments.
+- GitHub-style file tree and code review surface.
+- Lightweight syntax highlighting for common source files.
+- Review modes for the working tree, changes against a base branch, or one commit.
 - Repo-local comment storage at `.inline-review/comments.jsonl`.
 - CLI for Codex to list, inspect, reply to, and resolve comments.
 
@@ -27,3 +30,12 @@ node ./bin/inline-talk.js comments resolve <comment-id>
 
 Comments are stored inside the reviewed repository, so Codex can read and update
 them before code is pushed to a remote review system.
+
+## Review modes
+
+- `Working tree`: browse the current repository files.
+- `Against base`: show files changed against a selected base branch.
+- `Commit`: show the file snapshot from one selected commit.
+
+Inline comments include the active review target, so Codex can distinguish a
+working-tree comment from a base-branch or commit review comment.

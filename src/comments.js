@@ -116,6 +116,7 @@ export function createComment(repoRoot, input) {
     selectedText: input.selectedText ?? "",
     contextBefore: input.contextBefore ?? [],
     contextAfter: input.contextAfter ?? [],
+    reviewTarget: input.reviewTarget ?? { mode: "working" },
     status: "open",
     createdAt: now,
     updatedAt: now,

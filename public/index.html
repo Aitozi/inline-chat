@@ -14,6 +14,23 @@
           <p id="repoMeta">Loading repository...</p>
         </div>
         <div class="toolbar">
+          <label class="control">
+            <span>Review</span>
+            <select id="reviewMode">
+              <option value="working">Working tree</option>
+              <option value="base">Against base</option>
+              <option value="commit">Commit</option>
+            </select>
+          </label>
+          <label class="control branch-control" id="baseControl">
+            <span>Base</span>
+            <input id="baseRef" type="search" placeholder="Search branch..." autocomplete="off" />
+            <div id="baseResults" class="branch-results" hidden></div>
+          </label>
+          <label class="control" id="commitControl">
+            <span>Commit</span>
+            <select id="commitRef"></select>
+          </label>
           <button id="refreshButton" type="button">Refresh</button>
           <button id="openOnlyButton" type="button" class="is-active">Open</button>
           <button id="allCommentsButton" type="button">All</button>
@@ -24,6 +41,7 @@
         <aside class="files-panel">
           <div class="panel-header">
             <span>Files</span>
+            <span id="fileCount"></span>
           </div>
           <div id="fileList" class="file-list"></div>
         </aside>
