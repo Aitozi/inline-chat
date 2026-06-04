@@ -50,6 +50,7 @@ async function routeRequest({ request, response, repoRoot }) {
 async function routeApi({ request, response, repoRoot, url }) {
   if (request.method === "GET" && url.pathname === "/api/repo") {
     sendJson(response, 200, {
+      app: "inline-chat",
       ...getRepoInfo(repoRoot),
       status: getStatus(repoRoot),
     });

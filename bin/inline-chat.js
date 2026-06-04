@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { execFileSync } from "node:child_process";
 import { startServer } from "../server/index.js";
 import {
   addReply,
@@ -15,6 +16,7 @@ function printUsage() {
 
 Usage:
   inline-chat serve [--port 48231] [--repo .]
+  inline-chat stop [--port 48231]
   inline-chat comments list [--open] [--json] [--repo .]
   inline-chat comments show <id> [--json] [--repo .]
   inline-chat comments create --file <path> --line <n> --body <text> [--repo .]
@@ -62,6 +64,56 @@ function output(value, asJson) {
   console.log(JSON.stringify(value, null, 2));
 }
 
+function readPort(args) {
+  const port = Number(readFlag(args, "--port", process.env.PORT ?? "48231"));
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`Invalid port: ${readFlag(args, "--port", process.env.PORT ?? "48231")}`);
+  }
+  return port;
+}
+
+async function assertInlineChatServer(port) {
+  let response;
+  try {
+    response = await fetch(`http://127.0.0.1:${port}/api/repo`);
+  } catch {
+    throw new Error(`No service is listening on port ${port}.`);
+  }
+  if (!response.ok) {
+    throw new Error(`Port ${port} did not return an inline-chat repo response.`);
+  }
+  const payload = await response.json();
+  if (payload.app !== "inline-chat") {
+    throw new Error(`Port ${port} is not an inline-chat service.`);
+  }
+  return payload;
+}
+
+function listListeningPids(port) {
+  try {
+    return execFileSync("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .split("\n")
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function stopServer(port) {
+  const repo = await assertInlineChatServer(port);
+  const pids = listListeningPids(port);
+  if (pids.length === 0) {
+    throw new Error(`No listening process found for port ${port}.`);
+  }
+  for (const pid of pids) {
+    process.kill(Number(pid), "SIGTERM");
+  }
+  return { port, pids, repoRoot: repo.repoRoot };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const command = args[0] ?? "serve";
@@ -73,7 +125,7 @@ async function main() {
 
   if (command === "serve") {
     const repoRoot = resolveRepoRoot(readFlag(args, "--repo", "."));
-    const port = Number(readFlag(args, "--port", process.env.PORT ?? "48231"));
+    const port = readPort(args);
     const server = await startServer({ repoRoot, port });
     const address = server.address();
     const actualPort = typeof address === "object" && address ? address.port : port;
@@ -84,6 +136,13 @@ async function main() {
       process.once("SIGINT", close);
       process.once("SIGTERM", close);
     });
+    return;
+  }
+
+  if (command === "stop") {
+    const result = await stopServer(readPort(args));
+    console.log(`Stopped inline-chat on port ${result.port}: ${result.pids.join(", ")}`);
+    console.log(`Repo: ${result.repoRoot}`);
     return;
   }
 

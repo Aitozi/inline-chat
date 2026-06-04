@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { startServer } from "../server/index.js";
 import {
   addReply,
   changeStatus,
@@ -69,5 +70,13 @@ assert.equal(comments.length, 1);
 assert.equal(comments[0].status, "resolved");
 assert.equal(comments[0].thread.length, 2);
 assert.deepEqual(comments[0].reviewTarget, { mode: "base", base: defaultBranch });
+
+const server = await startServer({ repoRoot: dir, port: 0 });
+const address = server.address();
+assert.equal(typeof address, "object");
+const repoResponse = await fetch(`http://127.0.0.1:${address.port}/api/repo`);
+assert.equal(repoResponse.ok, true);
+assert.equal((await repoResponse.json()).app, "inline-chat");
+await new Promise((resolve) => server.close(resolve));
 
 console.log("smoke ok");

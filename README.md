@@ -26,6 +26,7 @@ node ./bin/inline-chat.js comments list --open --json
 node ./bin/inline-chat.js comments show <comment-id> --json
 node ./bin/inline-chat.js comments reply <comment-id> --body "Fixed in the working tree."
 node ./bin/inline-chat.js comments resolve <comment-id>
+node ./bin/inline-chat.js stop --port 48231
 ```
 
 Comments are stored inside the reviewed repository's git directory, so Codex can
