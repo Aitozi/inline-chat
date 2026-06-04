@@ -36,7 +36,9 @@ adding generated review state to the working tree.
 ## Review modes
 
 - `Working tree`: browse the current repository files.
-- `Against base`: show files changed against a selected base branch.
+- `Against base`: show files changed against a selected local ref. Existing
+  remote-tracking refs such as `origin/main` are available if already present
+  locally, but inline-chat does not query or fetch remote branches.
 - `Commit`: show the file snapshot from one selected commit.
 
 Inline comments include the active review target, so Codex can distinguish a

@@ -86,7 +86,7 @@ export function getReviewDiffText(repoRoot, review = {}) {
       ]);
     }
     if (review.mode === "base" && review.base) {
-      ensureBaseRef(repoRoot, review.base);
+      assertLocalRef(repoRoot, review.base);
       return runGit(repoRoot, ["diff", "--no-ext-diff", "--unified=4", "--diff-filter=ACMRT", review.base, "--"]);
     }
     return runGit(repoRoot, ["diff", "HEAD", ...commonArgs]);
@@ -97,12 +97,12 @@ export function getReviewDiffText(repoRoot, review = {}) {
 
 export function getReviewRefs(repoRoot) {
   return {
-    branches: listBranches(repoRoot, { includeRemoteHeads: false }),
+    branches: listBranches(repoRoot),
     commits: listRecentCommits(repoRoot),
   };
 }
 
-export function listBranches(repoRoot, options = {}) {
+export function listBranches(repoRoot) {
   const branches = new Set();
   for (const branch of listBranchGroup(repoRoot, ["branch", "--format=%(refname:short)"])) {
     branches.add(branch);
@@ -110,20 +110,11 @@ export function listBranches(repoRoot, options = {}) {
   for (const branch of listBranchGroup(repoRoot, ["branch", "-r", "--format=%(refname:short)"])) {
     if (!branch.endsWith("/HEAD")) branches.add(branch);
   }
-  if (options.includeRemoteHeads) {
-    for (const branch of listRemoteHeads(repoRoot)) {
-      branches.add(branch);
-    }
-  }
   return sortBranches([...branches]);
 }
 
 export function searchBranches(repoRoot, query, limit = 80) {
-  const branches = new Set(listBranches(repoRoot, { includeRemoteHeads: false }));
-  for (const branch of listRemoteHeads(repoRoot, query)) {
-    branches.add(branch);
-  }
-  return filterBranches(sortBranches([...branches]), query).slice(0, limit);
+  return filterBranches(listBranches(repoRoot), query).slice(0, limit);
 }
 
 function sortBranches(branches) {
@@ -156,37 +147,6 @@ function listBranchGroup(repoRoot, args) {
   } catch {
     return [];
   }
-}
-
-function listRemoteHeads(repoRoot, query = "") {
-  const branches = [];
-  let remotes = [];
-  try {
-    remotes = runGit(repoRoot, ["remote"]).split("\n").filter(Boolean);
-  } catch {
-    return branches;
-  }
-  for (const remote of remotes) {
-    try {
-      const patterns = remoteHeadPatterns(query);
-      const output = runGit(repoRoot, ["ls-remote", "--heads", remote, ...patterns]);
-      for (const line of output.split("\n")) {
-        const ref = line.split(/\s+/)[1];
-        if (!ref?.startsWith("refs/heads/")) continue;
-        branches.push(`${remote}/${ref.slice("refs/heads/".length)}`);
-      }
-    } catch {
-      // Ignore unreachable remotes; local and remote-tracking refs still work.
-    }
-  }
-  return branches;
-}
-
-function remoteHeadPatterns(query) {
-  const normalized = query.trim();
-  if (!normalized) return [];
-  const withoutRemote = normalized.includes("/") ? normalized.split("/").slice(1).join("/") : normalized;
-  return [`*${withoutRemote}*`];
 }
 
 export function listRecentCommits(repoRoot, limit = 30) {
@@ -225,7 +185,7 @@ export function listRepoFiles(repoRoot, review = {}) {
 export function listChangedFilesAgainstBase(repoRoot, base) {
   const paths = new Set();
   try {
-    ensureBaseRef(repoRoot, base);
+    assertLocalRef(repoRoot, base);
     for (const line of runGit(repoRoot, ["diff", "--name-only", "--diff-filter=ACMRT", base, "--"]).split("\n")) {
       if (line) paths.add(normalizeRepoPath(line));
     }
@@ -235,25 +195,8 @@ export function listChangedFilesAgainstBase(repoRoot, base) {
   return [...paths].sort();
 }
 
-function ensureBaseRef(repoRoot, base) {
-  try {
-    runGit(repoRoot, ["rev-parse", "--verify", "--quiet", base]);
-    return;
-  } catch {
-    // Try fetching remote branch refs that were discovered by ls-remote.
-  }
-
-  const slashIndex = base.indexOf("/");
-  if (slashIndex <= 0) return;
-  const remote = base.slice(0, slashIndex);
-  const branch = base.slice(slashIndex + 1);
-  if (!remote || !branch) return;
-
-  try {
-    runGit(repoRoot, ["fetch", "--quiet", remote, `${branch}:refs/remotes/${remote}/${branch}`]);
-  } catch {
-    // The caller will handle diff failure by returning an empty result.
-  }
+function assertLocalRef(repoRoot, ref) {
+  runGit(repoRoot, ["rev-parse", "--verify", "--quiet", ref]);
 }
 
 export function listCommitFiles(repoRoot, commit) {

@@ -11,9 +11,11 @@ import {
   listComments,
   resolveRepoRoot,
 } from "../src/comments.js";
-import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile } from "../src/git.js";
+import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-"));
+const originalPath = process.env.PATH;
+const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
 execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
 fs.writeFileSync(path.join(dir, "sample.js"), "const value = 1;\nconsole.log(value);\n", "utf8");
 execFileSync("git", ["add", "sample.js"], { cwd: dir, stdio: "ignore" });
@@ -37,6 +39,28 @@ execFileSync("git", ["update-ref", `refs/remotes/origin/${defaultBranch}`, "HEAD
   cwd: dir,
   stdio: "ignore",
 });
+execFileSync("git", ["remote", "add", "origin", "ssh://example.invalid/slow/repo.git"], {
+  cwd: dir,
+  stdio: "ignore",
+});
+
+const gitWrapperDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-git-"));
+const gitWrapper = path.join(gitWrapperDir, "git");
+fs.writeFileSync(
+  gitWrapper,
+  `#!/usr/bin/env sh
+case " $* " in
+  *" fetch "*|*" ls-remote "*)
+    echo "unexpected remote git command: $*" >&2
+    exit 91
+    ;;
+esac
+exec "${realGit}" "$@"
+`,
+  "utf8",
+);
+fs.chmodSync(gitWrapper, 0o755);
+process.env.PATH = `${gitWrapperDir}${path.delimiter}${originalPath}`;
 
 assert.equal(fs.realpathSync(resolveRepoRoot(dir)), fs.realpathSync(dir));
 assert.deepEqual(listRepoFiles(dir), ["sample.js"]);
@@ -47,6 +71,7 @@ const refs = getReviewRefs(dir);
 assert.equal(refs.commits.length, 1);
 assert.equal(refs.branches.includes(defaultBranch), true);
 assert.equal(refs.branches.includes(`origin/${defaultBranch}`), true);
+assert.deepEqual(searchBranches(dir, `origin/${defaultBranch}`), [`origin/${defaultBranch}`]);
 const diff = getReviewDiff(dir, { mode: "base", base: defaultBranch });
 assert.equal(diff.length, 1);
 assert.equal(diff[0].path, "sample.js");
