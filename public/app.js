@@ -6,9 +6,9 @@ const state = {
   comments: [],
   showStatus: "open",
   review: {
-    mode: localStorage.getItem("inline-talk.review.mode") ?? "working",
-    base: localStorage.getItem("inline-talk.review.base") ?? "",
-    commit: localStorage.getItem("inline-talk.review.commit") ?? "",
+    mode: localStorage.getItem("inline-chat.review.mode") ?? "working",
+    base: localStorage.getItem("inline-chat.review.base") ?? "",
+    commit: localStorage.getItem("inline-chat.review.commit") ?? "",
   },
   collapsedFolders: new Set(),
   branchSearchToken: 0,
@@ -124,9 +124,9 @@ function defaultBaseRef() {
 }
 
 function persistReview() {
-  localStorage.setItem("inline-talk.review.mode", state.review.mode);
-  localStorage.setItem("inline-talk.review.base", state.review.base);
-  localStorage.setItem("inline-talk.review.commit", state.review.commit);
+  localStorage.setItem("inline-chat.review.mode", state.review.mode);
+  localStorage.setItem("inline-chat.review.base", state.review.base);
+  localStorage.setItem("inline-chat.review.commit", state.review.commit);
 }
 
 function reviewParams() {

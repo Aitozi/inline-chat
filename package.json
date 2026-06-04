@@ -1,14 +1,14 @@
 {
-  "name": "inline-talk",
+  "name": "inline-chat",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "inline-talk": "./bin/inline-talk.js"
+    "inline-chat": "./bin/inline-chat.js"
   },
   "scripts": {
-    "start": "node ./bin/inline-talk.js serve",
-    "cli": "node ./bin/inline-talk.js",
+    "start": "node ./bin/inline-chat.js serve",
+    "cli": "node ./bin/inline-chat.js",
     "smoke": "node ./scripts/smoke.js"
   },
   "engines": {

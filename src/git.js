@@ -3,7 +3,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { normalizeRepoPath, resolveRepoFile } from "./comments.js";
 
-const IGNORED_DIRS = new Set([".git", "node_modules", ".inline-review"]);
+const IGNORED_DIRS = new Set([".git", "node_modules"]);
 const TEXT_EXTENSIONS = new Set([
   ".c",
   ".cc",

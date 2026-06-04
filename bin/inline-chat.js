@@ -11,15 +11,15 @@ import {
 } from "../src/comments.js";
 
 function printUsage() {
-  console.log(`inline-talk
+  console.log(`inline-chat
 
 Usage:
-  inline-talk serve [--port 48231] [--repo .]
-  inline-talk comments list [--open] [--json] [--repo .]
-  inline-talk comments show <id> [--json] [--repo .]
-  inline-talk comments create --file <path> --line <n> --body <text> [--repo .]
-  inline-talk comments reply <id> --body <text> [--repo .]
-  inline-talk comments resolve <id> [--repo .]
+  inline-chat serve [--port 48231] [--repo .]
+  inline-chat comments list [--open] [--json] [--repo .]
+  inline-chat comments show <id> [--json] [--repo .]
+  inline-chat comments create --file <path> --line <n> --body <text> [--repo .]
+  inline-chat comments reply <id> --body <text> [--repo .]
+  inline-chat comments resolve <id> [--repo .]
 `);
 }
 
@@ -77,8 +77,13 @@ async function main() {
     const server = await startServer({ repoRoot, port });
     const address = server.address();
     const actualPort = typeof address === "object" && address ? address.port : port;
-    console.log(`inline-talk review UI: http://localhost:${actualPort}`);
+    console.log(`inline-chat review UI: http://localhost:${actualPort}`);
     console.log(`Repo: ${repoRoot}`);
+    await new Promise((resolve) => {
+      const close = () => server.close(resolve);
+      process.once("SIGINT", close);
+      process.once("SIGTERM", close);
+    });
     return;
   }
 

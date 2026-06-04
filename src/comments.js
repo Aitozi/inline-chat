@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
-const REVIEW_DIR = ".inline-review";
+const REVIEW_DIR = "inline-chat";
 const EVENTS_FILE = "comments.jsonl";
+const LEGACY_REVIEW_DIR = ".inline-review";
 
 export function resolveRepoRoot(input = ".") {
   const cwd = path.resolve(input);
@@ -31,16 +32,41 @@ export function getBaseCommit(repoRoot) {
   }
 }
 
-function storagePath(repoRoot) {
-  return path.join(repoRoot, REVIEW_DIR, EVENTS_FILE);
+export function resolveGitDir(repoRoot) {
+  try {
+    const gitDir = execFileSync("git", ["rev-parse", "--git-dir"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return path.isAbsolute(gitDir) ? gitDir : path.resolve(repoRoot, gitDir);
+  } catch {
+    return path.join(repoRoot, ".git");
+  }
+}
+
+export function storagePath(repoRoot) {
+  return path.join(resolveGitDir(repoRoot), REVIEW_DIR, EVENTS_FILE);
 }
 
 function ensureStorage(repoRoot) {
-  const dir = path.join(repoRoot, REVIEW_DIR);
-  fs.mkdirSync(dir, { recursive: true });
   const file = storagePath(repoRoot);
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  migrateLegacyStorage(repoRoot, file);
   if (!fs.existsSync(file)) fs.writeFileSync(file, "", "utf8");
   return file;
+}
+
+function legacyStoragePath(repoRoot) {
+  return path.join(repoRoot, LEGACY_REVIEW_DIR, EVENTS_FILE);
+}
+
+function migrateLegacyStorage(repoRoot, file) {
+  if (fs.existsSync(file)) return;
+  const legacyFile = legacyStoragePath(repoRoot);
+  if (!fs.existsSync(legacyFile)) return;
+  fs.copyFileSync(legacyFile, file);
 }
 
 function appendEvent(repoRoot, event) {
@@ -55,6 +81,7 @@ function appendEvent(repoRoot, event) {
 }
 
 function readEvents(repoRoot) {
+  ensureStorage(repoRoot);
   const file = storagePath(repoRoot);
   if (!fs.existsSync(file)) return [];
   return fs

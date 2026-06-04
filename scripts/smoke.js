@@ -12,7 +12,7 @@ import {
 } from "../src/comments.js";
 import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile } from "../src/git.js";
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-talk-"));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-"));
 execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
 fs.writeFileSync(path.join(dir, "sample.js"), "const value = 1;\nconsole.log(value);\n", "utf8");
 execFileSync("git", ["add", "sample.js"], { cwd: dir, stdio: "ignore" });
@@ -20,10 +20,10 @@ execFileSync("git", ["commit", "-m", "Add sample"], {
   cwd: dir,
   env: {
     ...process.env,
-    GIT_AUTHOR_NAME: "inline-talk",
-    GIT_AUTHOR_EMAIL: "inline-talk@example.com",
-    GIT_COMMITTER_NAME: "inline-talk",
-    GIT_COMMITTER_EMAIL: "inline-talk@example.com",
+    GIT_AUTHOR_NAME: "inline-chat",
+    GIT_AUTHOR_EMAIL: "inline-chat@example.com",
+    GIT_COMMITTER_NAME: "inline-chat",
+    GIT_COMMITTER_EMAIL: "inline-chat@example.com",
   },
   stdio: "ignore",
 });
@@ -59,6 +59,8 @@ const comment = createComment(dir, {
   reviewTarget: { mode: "base", base: defaultBranch },
   body: "Please rename this.",
 });
+assert.equal(fs.existsSync(path.join(dir, ".git", "inline-chat", "comments.jsonl")), true);
+assert.equal(fs.existsSync(path.join(dir, ".inline-review")), false);
 addReply(dir, comment.id, { body: "Renamed locally.", author: "codex" });
 changeStatus(dir, comment.id, "resolved");
 
