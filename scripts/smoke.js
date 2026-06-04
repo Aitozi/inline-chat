@@ -70,14 +70,15 @@ assert.equal(readTextFile(dir, "sample.js", { mode: "commit", commit: "HEAD" }).
 const refs = getReviewRefs(dir);
 assert.equal(refs.commits.length, 1);
 assert.equal(refs.branches.includes(defaultBranch), true);
-assert.equal(refs.branches.includes(`origin/${defaultBranch}`), true);
-assert.deepEqual(searchBranches(dir, `origin/${defaultBranch}`), [`origin/${defaultBranch}`]);
+assert.equal(refs.branches.includes(`origin/${defaultBranch}`), false);
+assert.deepEqual(searchBranches(dir, `origin/${defaultBranch}`), []);
 const diff = getReviewDiff(dir, { mode: "base", base: defaultBranch });
 assert.equal(diff.length, 1);
 assert.equal(diff[0].path, "sample.js");
 assert.equal(diff[0].additions, 1);
 assert.equal(diff[0].deletions, 1);
 assert.equal(diff[0].hunks[0].lines.some((line) => line.type === "add" && line.newLine === 1), true);
+assert.equal(getReviewDiff(dir, { mode: "base", base: `origin/${defaultBranch}` }).length, 1);
 
 const comment = createComment(dir, {
   filePath: "sample.js",

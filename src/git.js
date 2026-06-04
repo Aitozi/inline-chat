@@ -107,9 +107,6 @@ export function listBranches(repoRoot) {
   for (const branch of listBranchGroup(repoRoot, ["branch", "--format=%(refname:short)"])) {
     branches.add(branch);
   }
-  for (const branch of listBranchGroup(repoRoot, ["branch", "-r", "--format=%(refname:short)"])) {
-    if (!branch.endsWith("/HEAD")) branches.add(branch);
-  }
   return sortBranches([...branches]);
 }
 
