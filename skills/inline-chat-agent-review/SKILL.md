@@ -24,6 +24,7 @@ node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments show <id
 node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments reply <id> --body "<markdown>" --repo <repo>
 node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments update <id> --body "<markdown>" --repo <repo>
 node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments resolve <id> --repo <repo>
+node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments delete <id> --repo <repo>
 ```
 
 ## Choose The Workflow
@@ -44,6 +45,8 @@ Also inspect each comment's `intent`:
 
 Only `agent-fix` plus `task` authorizes code edits. In every other combination,
 reply in the thread without modifying code unless the user explicitly asks.
+
+Do not delete comments unless the user explicitly asks to delete a comment.
 
 ## Human Review Rules
 

@@ -6,6 +6,7 @@ import {
   addReply,
   changeStatus,
   createComment,
+  deleteComment,
   getComment,
   listComments,
   resolveRepoRoot,
@@ -26,6 +27,7 @@ Usage:
   inline-chat comments reply <id> --body <text> [--repo .]
   inline-chat comments update <id> --body <text> [--message <message-id>] [--repo .]
   inline-chat comments resolve <id> [--repo .]
+  inline-chat comments delete <id> [--repo .]
 `);
 }
 
@@ -283,6 +285,14 @@ async function main() {
     if (!id) throw new Error("Missing comment id.");
     const comment = changeStatus(repoRoot, id, "resolved");
     output(comment, asJson);
+    return;
+  }
+
+  if (subcommand === "delete") {
+    const id = args[2];
+    if (!id) throw new Error("Missing comment id.");
+    const comment = deleteComment(repoRoot, id);
+    output({ deleted: true, comment }, asJson);
     return;
   }
 

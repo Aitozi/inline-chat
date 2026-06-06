@@ -35,6 +35,7 @@ node ./bin/inline-chat.js comments create --file <path> --line <n> --body "Why i
 node ./bin/inline-chat.js comments reply <comment-id> --body "Fixed in the working tree."
 node ./bin/inline-chat.js comments update <comment-id> --body "Corrected reply text."
 node ./bin/inline-chat.js comments resolve <comment-id>
+node ./bin/inline-chat.js comments delete <comment-id>
 node ./bin/inline-chat.js stop --port 48231
 node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
 ```
@@ -46,6 +47,9 @@ adding generated review state to the working tree.
 `comments update` edits the latest thread message by appending a
 `message_updated` event to the local JSONL store. Pass `--message <message-id>`
 when an older thread message needs to be corrected.
+
+`comments delete` removes a whole comment thread from active views by appending
+a `comment_deleted` event. The JSONL log remains append-only.
 
 ## Review workflows
 

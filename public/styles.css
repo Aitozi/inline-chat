@@ -1117,6 +1117,16 @@ button:focus {
   color: var(--resolved);
 }
 
+.comment-actions button[data-action="delete"],
+.danger-button {
+  color: #cf222e;
+}
+
+.comment-actions button[data-action="delete"]:hover,
+.danger-button:hover {
+  border-color: #cf222e;
+}
+
 .muted {
   color: var(--muted);
   font-size: 13px;

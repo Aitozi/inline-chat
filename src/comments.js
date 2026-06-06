@@ -220,6 +220,10 @@ export function listComments(repoRoot, filters = {}) {
       comments.set(event.comment.id, comment);
       continue;
     }
+    if (event.type === "comment_deleted") {
+      comments.delete(event.commentId);
+      continue;
+    }
     const comment = comments.get(event.commentId);
     if (!comment) continue;
     if (event.type === "reply_added") {
@@ -332,6 +336,15 @@ export function changeStatus(repoRoot, commentId, status) {
     status,
   });
   return getComment(repoRoot, commentId);
+}
+
+export function deleteComment(repoRoot, commentId) {
+  const comment = getComment(repoRoot, commentId);
+  appendEvent(repoRoot, {
+    type: "comment_deleted",
+    commentId,
+  });
+  return comment;
 }
 
 export function normalizeRepoPath(filePath) {

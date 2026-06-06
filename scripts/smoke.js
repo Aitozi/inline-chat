@@ -8,6 +8,7 @@ import {
   addReply,
   changeStatus,
   createComment,
+  deleteComment,
   listComments,
   normalizeReviewTarget,
   resolveRepoRoot,
@@ -141,6 +142,13 @@ const legacyTargetComment = createComment(dir, {
   reviewTarget: { mode: "base", base: defaultBranch },
   body: "Legacy review target.",
 });
+const deletedComment = createComment(dir, {
+  filePath: "sample.js",
+  startLine: 1,
+  reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }),
+  body: "Delete this.",
+});
+deleteComment(dir, deletedComment.id);
 const commentsFile = path.join(dir, ".git", "inline-chat", "comments.jsonl");
 fs.writeFileSync(
   commentsFile,
@@ -161,6 +169,7 @@ assert.deepEqual(
   new Set(listComments(dir, { reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }) }).map((item) => item.id)),
   new Set([comment.id, legacyTargetComment.id]),
 );
+assert.throws(() => deleteComment(dir, deletedComment.id), /Comment not found/);
 assert.equal(listComments(dir, { reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: "missing-branch" }) })[0].id, otherTargetComment.id);
 changeStatus(dir, otherTargetComment.id, "resolved");
 changeStatus(dir, legacyTargetComment.id, "resolved");
@@ -257,6 +266,16 @@ assert.deepEqual(new Set(commentsPayload.comments.map((item) => item.id)), new S
 const allCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}&scope=all`);
 const allCommentsPayload = await allCommentsResponse.json();
 assert.deepEqual(new Set(allCommentsPayload.comments.map((item) => item.id)), new Set([comment.id, otherTargetComment.id, legacyTargetComment.id]));
+const apiDeleteComment = createComment(dir, {
+  filePath: "sample.js",
+  startLine: 1,
+  body: "Delete via API.",
+});
+const deleteResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/${encodeURIComponent(apiDeleteComment.id)}`, {
+  method: "DELETE",
+});
+assert.equal(deleteResponse.ok, true);
+assert.equal(listComments(dir).some((item) => item.id === apiDeleteComment.id), false);
 await new Promise((resolve) => server.close(resolve));
 
 console.log("smoke ok");

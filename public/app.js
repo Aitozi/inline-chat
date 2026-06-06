@@ -1002,14 +1002,24 @@ function renderCommentCard(comment, options = {}) {
   }
   card.append(thread);
 
-  if (!options.compact && comment.status !== "resolved") {
+  if (!options.compact) {
     const actions = el("div", { className: "comment-actions" });
-    const resolveButton = el("button", { type: "button", "data-action": "resolve" }, "Resolve");
-    resolveButton.addEventListener("click", async () => {
-      await postJson(`/api/comments/${encodeURIComponent(comment.id)}/resolve`, {});
+    if (comment.status !== "resolved") {
+      const resolveButton = el("button", { type: "button", "data-action": "resolve" }, "Resolve");
+      resolveButton.addEventListener("click", async () => {
+        await postJson(`/api/comments/${encodeURIComponent(comment.id)}/resolve`, {});
+        await refresh({ preserveScroll: true });
+      });
+      actions.append(resolveButton);
+    }
+    const deleteButton = el("button", { type: "button", className: "danger-button", "data-action": "delete" }, "Delete");
+    deleteButton.addEventListener("click", async () => {
+      const confirmed = window.confirm("Delete this comment thread?");
+      if (!confirmed) return;
+      await deleteJson(`/api/comments/${encodeURIComponent(comment.id)}`);
       await refresh({ preserveScroll: true });
     });
-    actions.append(resolveButton);
+    actions.append(deleteButton);
     card.append(actions);
   }
   return card;
@@ -1402,6 +1412,15 @@ async function postJson(url, body) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error ?? response.statusText);
+  return payload;
+}
+
+async function deleteJson(url) {
+  const response = await fetch(apiUrl(url), {
+    method: "DELETE",
   });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error ?? response.statusText);

@@ -6,6 +6,7 @@ import {
   addReply,
   changeStatus,
   createComment,
+  deleteComment,
   getComment,
   listComments,
   normalizeReviewTarget,
@@ -151,6 +152,13 @@ async function routeApi({ request, response, repoRoot, url }) {
       body: body.body,
     });
     sendJson(response, 200, { comment });
+    return;
+  }
+
+  const deleteMatch = url.pathname.match(/^\/api\/comments\/([^/]+)$/);
+  if (request.method === "DELETE" && deleteMatch) {
+    const comment = deleteComment(repoRoot, decodeURIComponent(deleteMatch[1]));
+    sendJson(response, 200, { deleted: true, comment });
     return;
   }
 
