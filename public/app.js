@@ -15,6 +15,7 @@ const state = {
     commit: localStorage.getItem(`${storagePrefix}.commit`) ?? "",
   },
   collapsedFolders: new Set(),
+  collapsedDiffFiles: new Set(),
   branchSearchToken: 0,
   branchSearchTimer: null,
 };
@@ -430,6 +431,7 @@ function renderTreeNode(node, depth) {
       type: "button",
       style: `--depth:${depth}`,
       title: node.path,
+      "data-file-path": node.path,
     },
     el("span", { className: `file-kind ${fileKind(node.path)}` }, fileKindLabel(node.path)),
     el("span", { className: "tree-name" }, node.name),
@@ -451,11 +453,11 @@ function renderDiff() {
     return;
   }
 
+  if (!state.activeFile) state.activeFile = state.diffFiles[0]?.path ?? null;
   for (const file of state.diffFiles) {
     elements.editor.append(renderDiffFile(file));
   }
-  if (!state.activeFile) state.activeFile = state.diffFiles[0]?.path ?? null;
-  renderFiles();
+  updateActiveFileSelection();
 }
 
 function reviewTitle() {
@@ -468,22 +470,45 @@ function reviewTitle() {
 }
 
 function renderDiffFile(file) {
+  const isActive = file.path === state.activeFile;
+  const isCollapsed = state.collapsedDiffFiles.has(file.path);
   const card = el("section", {
-    className: "diff-file",
+    className: `diff-file${isActive ? " is-active" : " is-collapsed"}`,
     id: fileAnchor(file.path),
     "data-file-path": file.path,
   });
-  card.append(el(
+  const collapseButton = el(
+    "button",
+    {
+      className: "diff-collapse",
+      type: "button",
+      title: isActive && !isCollapsed ? "Collapse file" : "Open file",
+    },
+    isActive && !isCollapsed ? "^" : ">",
+  );
+  collapseButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleDiffFile(file.path);
+  });
+  const header = el(
     "div",
     { className: "diff-file-header" },
-    el("button", { className: "diff-collapse", type: "button", title: "Collapse file" }, "^"),
+    collapseButton,
     el("span", { className: "diff-file-path" }, file.path),
     el("span", { className: "diff-file-stats" },
       el("span", { className: "stat-add" }, `+${file.additions}`),
       " ",
       el("span", { className: "stat-delete" }, `-${file.deletions}`),
     ),
-  ));
+  );
+  header.addEventListener("click", () => scrollToFile(file.path));
+  card.append(header);
+
+  if (!isActive || isCollapsed) {
+    card.append(el("div", { className: "diff-file-placeholder" }, `${changedLineCount(file)} changed lines`));
+    return card;
+  }
+
   const body = el("div", { className: "diff-file-body" });
   let previousNewLine = 0;
   for (const hunk of file.hunks) {
@@ -496,6 +521,23 @@ function renderDiffFile(file) {
   }
   card.append(body);
   return card;
+}
+
+function changedLineCount(file) {
+  return file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0);
+}
+
+function toggleDiffFile(filePath) {
+  if (state.activeFile !== filePath) {
+    state.activeFile = filePath;
+    state.collapsedDiffFiles.delete(filePath);
+  } else if (state.collapsedDiffFiles.has(filePath)) {
+    state.collapsedDiffFiles.delete(filePath);
+  } else {
+    state.collapsedDiffFiles.add(filePath);
+  }
+  renderDiff();
+  document.querySelector(`#${cssEscape(fileAnchor(filePath))}`)?.scrollIntoView({ block: "start" });
 }
 
 function renderFoldRow(count) {
@@ -686,14 +728,22 @@ function updateActiveFileFromScroll() {
   const path = current?.dataset.filePath;
   if (path && path !== state.activeFile) {
     state.activeFile = path;
-    renderFiles();
+    updateActiveFileSelection();
   }
 }
 
 function scrollToFile(filePath) {
   state.activeFile = filePath;
-  renderFiles();
+  state.collapsedDiffFiles.delete(filePath);
+  renderDiff();
   document.querySelector(`#${cssEscape(fileAnchor(filePath))}`)?.scrollIntoView({ block: "start" });
+  updateActiveFileSelection();
+}
+
+function updateActiveFileSelection() {
+  for (const button of document.querySelectorAll(".file-row")) {
+    button.classList.toggle("is-active", button.dataset.filePath === state.activeFile);
+  }
 }
 
 function scrollToLine(filePath, lineNumber) {
@@ -718,6 +768,8 @@ function cssEscape(value) {
 function fileKind(filePath) {
   const extension = filePath.split(".").pop()?.toLowerCase();
   if (extension === "js" || extension === "mjs" || extension === "ts" || extension === "tsx" || extension === "jsx") return "kind-js";
+  if (extension === "java") return "kind-java";
+  if (extension === "scala") return "kind-scala";
   if (extension === "css") return "kind-css";
   if (extension === "html") return "kind-html";
   if (extension === "md") return "kind-md";
@@ -728,6 +780,8 @@ function fileKindLabel(filePath) {
   const extension = filePath.split(".").pop()?.toLowerCase();
   if (extension === "js" || extension === "mjs") return "JS";
   if (extension === "ts" || extension === "tsx") return "TS";
+  if (extension === "java") return "☕";
+  if (extension === "scala") return "≋";
   if (extension === "css") return "CSS";
   if (extension === "html") return "#";
   if (extension === "md") return "M";

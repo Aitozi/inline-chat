@@ -324,6 +324,18 @@ button.primary {
   color: #8a5a00;
 }
 
+.kind-java {
+  background: #ffe2d6;
+  color: #b42318;
+  font-size: 13px;
+}
+
+.kind-scala {
+  background: #fdd8d8;
+  color: #a40e26;
+  font-size: 14px;
+}
+
 .kind-css {
   background: #e2d8ff;
   color: #5a32a3;
@@ -431,6 +443,16 @@ button.primary {
 
 .diff-file-body {
   padding: 0 0 18px;
+}
+
+.diff-file-placeholder {
+  background: var(--panel-subtle);
+  border-top: 1px solid var(--panel-border);
+  color: var(--muted);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  font-size: 12px;
+  padding: 8px 12px;
 }
 
 .diff-fold-row {
