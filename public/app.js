@@ -1,5 +1,6 @@
 const repoParam = new URLSearchParams(window.location.search).get("repo") ?? "";
 const storagePrefix = `inline-chat.${repoParam || "default"}.review`;
+const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
 
 const state = {
   repoParam,
@@ -16,6 +17,7 @@ const state = {
   },
   collapsedFolders: new Set(),
   collapsedDiffFiles: new Set(),
+  expandedDiffFiles: new Set(),
   branchSearchToken: 0,
   branchSearchTimer: null,
 };
@@ -471,9 +473,9 @@ function reviewTitle() {
 
 function renderDiffFile(file) {
   const isActive = file.path === state.activeFile;
-  const isCollapsed = state.collapsedDiffFiles.has(file.path);
+  const isCollapsed = shouldCollapseDiffFile(file);
   const card = el("section", {
-    className: `diff-file${isActive ? " is-active" : " is-collapsed"}`,
+    className: `diff-file${isActive ? " is-active" : ""}${isCollapsed ? " is-collapsed" : ""}`,
     id: fileAnchor(file.path),
     "data-file-path": file.path,
   });
@@ -482,9 +484,9 @@ function renderDiffFile(file) {
     {
       className: "diff-collapse",
       type: "button",
-      title: isActive && !isCollapsed ? "Collapse file" : "Open file",
+      title: isCollapsed ? "Open file" : "Collapse file",
     },
-    isActive && !isCollapsed ? "^" : ">",
+    isCollapsed ? ">" : "^",
   );
   collapseButton.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -504,8 +506,8 @@ function renderDiffFile(file) {
   header.addEventListener("click", () => scrollToFile(file.path));
   card.append(header);
 
-  if (!isActive || isCollapsed) {
-    card.append(el("div", { className: "diff-file-placeholder" }, `${changedLineCount(file)} changed lines`));
+  if (isCollapsed) {
+    card.append(el("div", { className: "diff-file-placeholder" }, `${changedLineCount(file)} changed lines hidden`));
     return card;
   }
 
@@ -527,14 +529,21 @@ function changedLineCount(file) {
   return file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0);
 }
 
+function shouldCollapseDiffFile(file) {
+  if (state.expandedDiffFiles.has(file.path)) return false;
+  if (state.collapsedDiffFiles.has(file.path)) return true;
+  return changedLineCount(file) > DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD;
+}
+
 function toggleDiffFile(filePath) {
-  if (state.activeFile !== filePath) {
-    state.activeFile = filePath;
-    state.collapsedDiffFiles.delete(filePath);
-  } else if (state.collapsedDiffFiles.has(filePath)) {
+  const file = state.diffFiles.find((item) => item.path === filePath);
+  state.activeFile = filePath;
+  if (file && shouldCollapseDiffFile(file)) {
+    state.expandedDiffFiles.add(filePath);
     state.collapsedDiffFiles.delete(filePath);
   } else {
     state.collapsedDiffFiles.add(filePath);
+    state.expandedDiffFiles.delete(filePath);
   }
   renderDiff();
   document.querySelector(`#${cssEscape(fileAnchor(filePath))}`)?.scrollIntoView({ block: "start" });
@@ -734,6 +743,7 @@ function updateActiveFileFromScroll() {
 
 function scrollToFile(filePath) {
   state.activeFile = filePath;
+  state.expandedDiffFiles.add(filePath);
   state.collapsedDiffFiles.delete(filePath);
   renderDiff();
   document.querySelector(`#${cssEscape(fileAnchor(filePath))}`)?.scrollIntoView({ block: "start" });
