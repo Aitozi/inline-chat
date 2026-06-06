@@ -725,6 +725,10 @@ button:focus {
   opacity: 0.88;
 }
 
+.comment-card.is-out-of-scope {
+  border-color: #d8dee4;
+}
+
 .comment-card-header {
   align-items: center;
   background: var(--panel-subtle);
@@ -772,6 +776,10 @@ button:focus {
 
 .comment-status.outdated {
   background: #6e7781;
+}
+
+.comment-status.other {
+  background: #8250df;
 }
 
 .thread {

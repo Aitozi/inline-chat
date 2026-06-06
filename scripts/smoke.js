@@ -177,6 +177,9 @@ assert.deepEqual(otherDiffPayload.files.map((file) => file.path), ["other.js"]);
 const commentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const commentsPayload = await commentsResponse.json();
 assert.deepEqual(commentsPayload.comments.map((item) => item.id), [comment.id]);
+const allCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}&scope=all`);
+const allCommentsPayload = await allCommentsResponse.json();
+assert.deepEqual(new Set(allCommentsPayload.comments.map((item) => item.id)), new Set([comment.id, otherTargetComment.id]));
 await new Promise((resolve) => server.close(resolve));
 
 console.log("smoke ok");

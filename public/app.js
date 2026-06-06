@@ -128,8 +128,11 @@ async function refresh() {
   const diff = await getJson(`/api/review-diff?${reviewParams()}`);
   state.diffFiles = diff.files;
   state.currentReviewTarget = diff.review;
-  const comments = await getJson(`/api/comments?${commentParams()}`);
-  state.comments = annotateComments(comments.comments);
+  const [currentComments, allComments] = await Promise.all([
+    getJson(`/api/comments?${commentParams()}`),
+    getJson(`/api/comments?${commentParams({ scope: "all" })}`),
+  ]);
+  state.comments = annotateComments(currentComments.comments, allComments.comments);
   if (state.activeFile && !state.diffFiles.some((file) => file.path === state.activeFile)) {
     state.activeFile = null;
   }
@@ -189,9 +192,12 @@ function reviewParams() {
   return params.toString();
 }
 
-function commentParams() {
+function commentParams(extra = {}) {
   const params = new URLSearchParams(reviewParams());
   if (state.showStatus) params.set("status", state.showStatus);
+  for (const [key, value] of Object.entries(extra)) {
+    if (value !== undefined) params.set(key, value);
+  }
   return params.toString();
 }
 
@@ -430,7 +436,7 @@ function renderTreeNode(node, depth) {
     return wrapper;
   }
 
-  const count = state.comments.filter((comment) => comment.filePath === node.path).length;
+  const count = state.comments.filter((comment) => comment.filePath === node.path && !comment.outOfScope).length;
   const file = node.file;
   const button = el(
     "button",
@@ -647,13 +653,19 @@ function buildCommentPayload(file, line, body) {
   };
 }
 
-function annotateComments(comments) {
-  return comments.map((comment) => {
+function annotateComments(currentComments, allComments) {
+  const currentIds = new Set(currentComments.map((comment) => comment.id));
+  const currentById = new Map(currentComments.map((comment) => [comment.id, comment]));
+  return allComments.map((comment) => {
+    const currentComment = currentById.get(comment.id);
+    const merged = currentComment ?? comment;
     const location = locateComment(comment);
+    const outOfScope = !currentIds.has(comment.id);
     return {
-      ...comment,
+      ...merged,
       currentStartLine: location?.lineNumber ?? null,
-      outdated: Boolean(comment.targetChanged) || !location,
+      outOfScope,
+      outdated: !outOfScope && (Boolean(merged.targetChanged) || !location),
     };
   });
 }
@@ -685,7 +697,7 @@ function renderCommentsPanel() {
 
 function renderCommentCard(comment, options = {}) {
   const card = el("article", {
-    className: `comment-card${comment.status === "resolved" ? " is-resolved" : ""}${comment.outdated ? " is-outdated" : ""}`,
+    className: `comment-card${comment.status === "resolved" ? " is-resolved" : ""}${comment.outdated ? " is-outdated" : ""}${comment.outOfScope ? " is-out-of-scope" : ""}`,
   });
   const locationLine = comment.currentStartLine ?? comment.startLine;
   const location = el(
@@ -694,12 +706,13 @@ function renderCommentCard(comment, options = {}) {
     `${comment.filePath}:${locationLine}`,
   );
   location.addEventListener("click", () => {
-    if (!comment.outdated || comment.currentStartLine) scrollToLine(comment.filePath, locationLine);
+    if (!comment.outOfScope && (!comment.outdated || comment.currentStartLine)) scrollToLine(comment.filePath, locationLine);
   });
   card.append(
     el("div", { className: "comment-card-header" },
       location,
       el("div", { className: "comment-badges" },
+        comment.outOfScope ? el("span", { className: "comment-status other" }, "other review") : undefined,
         comment.outdated ? el("span", { className: "comment-status outdated" }, "outdated") : undefined,
         el("span", { className: `comment-status ${comment.status}` }, comment.status),
       ),
@@ -753,6 +766,7 @@ function renderReplyForm(comment) {
 function commentsForLine(filePath, lineNumber) {
   return state.comments.filter((comment) =>
     comment.filePath === filePath
+    && !comment.outOfScope
     && !comment.outdated
     && reviewTargetMatches(comment.reviewTarget)
     && (comment.currentStartLine ?? comment.startLine) <= lineNumber

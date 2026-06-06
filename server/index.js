@@ -113,7 +113,8 @@ async function routeApi({ request, response, repoRoot, url }) {
     const status = url.searchParams.get("status") ?? undefined;
     const filePath = url.searchParams.get("file") ?? undefined;
     const review = normalizeReviewTarget(repoRoot, readReviewQuery(url));
-    sendJson(response, 200, { comments: listComments(repoRoot, { status, filePath, reviewTarget: review }), review });
+    const reviewTarget = url.searchParams.get("scope") === "all" ? undefined : review;
+    sendJson(response, 200, { comments: listComments(repoRoot, { status, filePath, reviewTarget }), review });
     return;
   }
 
