@@ -22,6 +22,7 @@ Prefer the project CLI:
 node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments list --open --json --repo <repo>
 node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments show <id> --json --repo <repo>
 node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments reply <id> --body "<markdown>" --repo <repo>
+node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments update <id> --body "<markdown>" --repo <repo>
 node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments resolve <id> --repo <repo>
 ```
 

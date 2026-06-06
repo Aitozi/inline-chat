@@ -11,6 +11,7 @@ import {
   listComments,
   normalizeReviewTarget,
   resolveRepoRoot,
+  updateMessage,
 } from "../src/comments.js";
 import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
 
@@ -177,7 +178,11 @@ const watchOutput = execFileSync(process.execPath, [
 const pendingComments = JSON.parse(watchOutput);
 assert.equal(pendingComments.length, 1);
 assert.equal(pendingComments[0].id, comment.id);
-addReply(dir, comment.id, { body: "Renamed locally.", author: "codex" });
+const repliedComment = addReply(dir, comment.id, { body: "Renamed locally.", author: "codex" });
+let updatedComment = updateMessage(dir, comment.id, { body: "Renamed locally.\nValidated with smoke.", messageId: repliedComment.thread.at(-1)?.id });
+assert.equal(updatedComment.thread.at(-1).body, "Renamed locally.\nValidated with smoke.");
+updatedComment = updateMessage(dir, comment.id, { body: "Renamed locally.\nValidated with smoke again." });
+assert.equal(updatedComment.thread.at(-1).body, "Renamed locally.\nValidated with smoke again.");
 const afterReplyWatchOutput = execFileSync(process.execPath, [
   path.resolve("bin/inline-chat.js"),
   "comments",

@@ -32,6 +32,7 @@ node ./bin/inline-chat.js comments list --open --json
 node ./bin/inline-chat.js comments watch --json --repo /path/to/repo
 node ./bin/inline-chat.js comments show <comment-id> --json
 node ./bin/inline-chat.js comments reply <comment-id> --body "Fixed in the working tree."
+node ./bin/inline-chat.js comments update <comment-id> --body "Corrected reply text."
 node ./bin/inline-chat.js comments resolve <comment-id>
 node ./bin/inline-chat.js stop --port 48231
 node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
@@ -40,6 +41,10 @@ node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
 Comments are stored inside the reviewed repository's git directory, so Codex can
 read and update them before code is pushed to a remote review system without
 adding generated review state to the working tree.
+
+`comments update` edits the latest thread message by appending a
+`message_updated` event to the local JSONL store. Pass `--message <message-id>`
+when an older thread message needs to be corrected.
 
 ## Review workflows
 

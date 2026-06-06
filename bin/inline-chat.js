@@ -9,6 +9,7 @@ import {
   getComment,
   listComments,
   resolveRepoRoot,
+  updateMessage,
 } from "../src/comments.js";
 
 function printUsage() {
@@ -23,6 +24,7 @@ Usage:
   inline-chat comments show <id> [--json] [--repo .]
   inline-chat comments create --file <path> --line <n> --body <text> [--repo .]
   inline-chat comments reply <id> --body <text> [--repo .]
+  inline-chat comments update <id> --body <text> [--message <message-id>] [--repo .]
   inline-chat comments resolve <id> [--repo .]
 `);
 }
@@ -259,6 +261,17 @@ async function main() {
     const comment = addReply(repoRoot, id, {
       body: requireFlag(args, "--body"),
       author: readFlag(args, "--author", "codex"),
+    });
+    output(comment, asJson);
+    return;
+  }
+
+  if (subcommand === "update") {
+    const id = args[2];
+    if (!id) throw new Error("Missing comment id.");
+    const comment = updateMessage(repoRoot, id, {
+      body: requireFlag(args, "--body"),
+      messageId: readFlag(args, "--message"),
     });
     output(comment, asJson);
     return;

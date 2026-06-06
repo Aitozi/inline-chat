@@ -10,6 +10,7 @@ import {
   listComments,
   normalizeReviewTarget,
   resolveRepoRoot,
+  updateMessage,
 } from "../src/comments.js";
 import { getDiff, getRepoInfo, getReviewDiff, getReviewRefs, getStatus, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
 
@@ -137,6 +138,17 @@ async function routeApi({ request, response, repoRoot, url }) {
     const comment = addReply(repoRoot, decodeURIComponent(replyMatch[1]), {
       body: body.body,
       author: body.author ?? "codex",
+    });
+    sendJson(response, 200, { comment });
+    return;
+  }
+
+  const updateMessageMatch = url.pathname.match(/^\/api\/comments\/([^/]+)\/messages\/([^/]+)$/);
+  if ((request.method === "PATCH" || request.method === "POST") && updateMessageMatch) {
+    const body = await readBody(request);
+    const comment = updateMessage(repoRoot, decodeURIComponent(updateMessageMatch[1]), {
+      messageId: decodeURIComponent(updateMessageMatch[2]),
+      body: body.body,
     });
     sendJson(response, 200, { comment });
     return;

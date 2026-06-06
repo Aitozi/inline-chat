@@ -222,6 +222,13 @@ export function listComments(repoRoot, filters = {}) {
     if (!comment) continue;
     if (event.type === "reply_added") {
       comment.thread.push(event.message);
+    } else if (event.type === "message_updated") {
+      const message = comment.thread.find((item) => item.id === event.messageId);
+      if (message) {
+        message.body = event.body;
+        message.updatedAt = event.createdAt;
+      }
+      comment.updatedAt = event.createdAt;
     } else if (event.type === "status_changed") {
       comment.status = event.status;
       comment.updatedAt = event.createdAt;
@@ -290,6 +297,22 @@ export function addReply(repoRoot, commentId, input) {
       body: input.body,
       createdAt: new Date().toISOString(),
     },
+  });
+  return getComment(repoRoot, commentId);
+}
+
+export function updateMessage(repoRoot, commentId, input) {
+  const comment = getComment(repoRoot, commentId);
+  const messageId = input.messageId ?? comment.thread.at(-1)?.id;
+  if (!messageId) throw new Error(`Comment has no messages: ${commentId}`);
+  if (!comment.thread.some((message) => message.id === messageId)) {
+    throw new Error(`Message not found in comment ${commentId}: ${messageId}`);
+  }
+  appendEvent(repoRoot, {
+    type: "message_updated",
+    commentId,
+    messageId,
+    body: input.body,
   });
   return getComment(repoRoot, commentId);
 }
