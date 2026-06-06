@@ -951,7 +951,11 @@ button:focus {
 }
 
 .message {
+  align-items: start;
   border-left: 3px solid var(--panel-border);
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 28px minmax(0, 1fr);
   padding-left: 8px;
 }
 
@@ -961,6 +965,18 @@ button:focus {
 
 .message.user {
   border-left-color: #6e7781;
+}
+
+.message-avatar {
+  border-radius: 8px;
+  display: block;
+  height: 28px;
+  object-fit: cover;
+  width: 28px;
+}
+
+.message-content {
+  min-width: 0;
 }
 
 .message-meta {

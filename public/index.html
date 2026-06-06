@@ -4,13 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>inline-chat</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <section id="repoLauncher" class="repo-launcher" hidden>
       <div class="launcher-panel">
         <header class="launcher-header">
-          <h1>inline-chat</h1>
+          <h1 class="brand-title">
+            <img class="brand-icon" src="/icon.svg" alt="" aria-hidden="true" />
+            <span>inline-chat</span>
+          </h1>
           <p>Open a local git repository for review.</p>
         </header>
         <form id="repoForm" class="repo-form">
@@ -27,7 +31,10 @@
     <div id="appShell" class="app-shell">
       <header class="topbar">
         <div>
-          <h1>inline-chat</h1>
+          <h1 class="brand-title">
+            <img class="brand-icon" src="/icon.svg" alt="" aria-hidden="true" />
+            <span>inline-chat</span>
+          </h1>
           <p id="repoMeta">Loading repository...</p>
         </div>
         <div class="toolbar">

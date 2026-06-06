@@ -1070,8 +1070,16 @@ function renderMessage(message) {
     body.textContent = message.body;
   }
   return el("div", { className: `message ${message.author}` },
-    el("div", { className: "message-meta" }, `${message.author} · ${formatDate(message.createdAt)}`),
-    body,
+    el("img", {
+      className: "message-avatar",
+      src: message.author === "codex" ? "/avatar-codex.png" : "/avatar-user.png",
+      alt: "",
+      "aria-hidden": "true",
+    }),
+    el("div", { className: "message-content" },
+      el("div", { className: "message-meta" }, `${message.author} · ${formatDate(message.createdAt)}`),
+      body,
+    ),
   );
 }
 
