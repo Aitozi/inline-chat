@@ -586,6 +586,40 @@ button.danger:hover {
   width: 26px;
 }
 
+.file-label {
+  height: 18px;
+}
+
+.file-symbol {
+  background: transparent;
+  border-radius: 0;
+  height: 22px;
+}
+
+.file-kind svg {
+  display: block;
+  height: 22px;
+  overflow: visible;
+  width: 22px;
+}
+
+.file-icon-fill {
+  fill: currentColor;
+}
+
+.file-icon-stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.file-icon-fold {
+  fill: #ffffff;
+  opacity: 0.82;
+}
+
 .kind-js {
   background: #fff1b8;
   color: #8a5a00;
@@ -601,9 +635,43 @@ button.danger:hover {
   color: #b42318;
 }
 
+.file-symbol.kind-java {
+  background: transparent;
+}
+
+.kind-java .cup {
+  fill: #e76f51;
+}
+
+.kind-java .cup-stroke,
+.kind-java .saucer {
+  stroke: #a0402d;
+}
+
+.kind-java .steam {
+  stroke: #4c6f91;
+  stroke-width: 1.5;
+}
+
 .kind-scala {
   background: #fdd8d8;
   color: #a40e26;
+}
+
+.file-symbol.kind-scala {
+  background: transparent;
+}
+
+.kind-scala .top {
+  fill: #df2f2f;
+}
+
+.kind-scala .middle {
+  fill: #c82124;
+}
+
+.kind-scala .bottom {
+  fill: #a91518;
 }
 
 .kind-css {
@@ -617,13 +685,34 @@ button.danger:hover {
 }
 
 .kind-md {
-  background: #ddf4ff;
-  color: #0969da;
+  background: transparent;
+  color: #1a7f37;
+  font-size: 13px;
 }
 
 .kind-python {
-  background: #fff8c5;
+  background: #fff1b8;
   color: #7d4e00;
+}
+
+.file-symbol.kind-python {
+  background: transparent;
+}
+
+.kind-python .primary {
+  fill: #2f8bd3;
+}
+
+.kind-python .secondary {
+  fill: #ffd43b;
+}
+
+.kind-python .light {
+  fill: #ffffff;
+}
+
+.kind-python .dark {
+  fill: #335f8f;
 }
 
 .kind-go {
@@ -670,6 +759,16 @@ button.danger:hover {
   color: #cf222e;
 }
 
+.file-symbol.kind-git {
+  background: transparent;
+  color: #ff7b54;
+}
+
+.kind-git .file-icon-stroke {
+  stroke: #ffffff;
+  stroke-width: 1.9;
+}
+
 .kind-docker {
   background: #ddf4ff;
   color: #0969da;
@@ -690,6 +789,18 @@ button.danger:hover {
 .kind-image {
   background: #dafbe1;
   color: #116329;
+}
+
+.file-symbol.kind-image {
+  background: transparent;
+}
+
+.kind-image .muted {
+  fill: #6e7781;
+}
+
+.kind-image .accent {
+  fill: #2da44e;
 }
 
 .kind-pdf {
@@ -715,6 +826,17 @@ button.danger:hover {
 .kind-file {
   background: #eaeef2;
   color: #57606a;
+}
+
+.file-symbol.kind-file,
+.file-symbol.kind-config {
+  background: transparent;
+  color: #afb8c1;
+}
+
+.kind-file .muted,
+.kind-config .muted {
+  fill: #afb8c1;
 }
 
 .tree-name {
