@@ -186,6 +186,7 @@ function serveStatic(response, pathname) {
   const extension = path.extname(fullPath);
   response.writeHead(200, {
     "content-type": MIME_TYPES[extension] ?? "application/octet-stream",
+    "cache-control": "no-store",
   });
   response.end(fs.readFileSync(fullPath));
 }
@@ -193,6 +194,7 @@ function serveStatic(response, pathname) {
 function sendJson(response, statusCode, payload) {
   response.writeHead(statusCode, {
     "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
   });
   response.end(JSON.stringify(payload));
 }
