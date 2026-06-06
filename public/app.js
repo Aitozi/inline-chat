@@ -823,8 +823,7 @@ function foldKey(filePath, oldStart, newStart, count) {
 }
 
 function renderDiffLine(file, line) {
-  const targetLine = line.newLine ?? line.oldLine;
-  const comments = commentsForLine(file.path, targetLine);
+  const comments = line.newLine ? commentsForLine(file.path, line.newLine) : [];
   const row = el("div", {
     className: `diff-line ${line.type}${comments.length ? " has-comment" : ""}`,
     id: line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
