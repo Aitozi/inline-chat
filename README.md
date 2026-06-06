@@ -103,12 +103,105 @@ The effective behavior is:
 
 ## Review modes
 
-- `Working tree`: browse the current repository files.
-- `Against base`: show files changed against a selected local ref. Branch
-  search lists local branches only. Existing remote-tracking refs such as
-  `origin/main` can be entered manually if already present locally, but
-  inline-chat does not list, query, or fetch remote branches.
-- `Commit`: show the file snapshot from one selected commit.
+inline-chat has three review modes. Each mode chooses a different Git target,
+so the same repository can legitimately show an empty diff in one mode and
+changed files in another.
+
+### `Working tree`
+
+`Working tree` reviews the current uncommitted tracked-file changes against the
+current `HEAD` commit. It is for pre-commit review of edits that are still in
+the local checkout.
+
+This mode is equivalent to reviewing the parsed output of:
+
+```bash
+git diff HEAD --no-ext-diff --unified=4 --diff-filter=ACMRT --
+```
+
+It includes:
+
+- tracked files modified but not staged;
+- tracked files already staged with `git add`;
+- new files that have been staged with `git add`;
+- renamed, copied, modified, and type-changed files.
+
+It does not include:
+
+- new untracked files that have not been staged with `git add`;
+- changes that have already been committed to `HEAD`;
+- deleted files, because the current diff filter excludes `D`;
+- an initial repository before the first commit, because there is no `HEAD` to
+  compare against.
+
+If code has just been committed and the working tree is clean, this mode shows
+no files. To review that commit, use `Commit` mode. To review future edits, make
+new changes after the commit or stage new files before refreshing the diff.
+
+### `Against base`
+
+`Against base` reviews the current checkout against a selected local ref, such
+as `main`, `origin/main`, or another branch that already exists locally. It is
+for branch-style review: "what would this checkout contribute relative to the
+base?"
+
+The base ref is resolved locally. inline-chat uses the merge base between the
+selected ref and `HEAD` when possible, then parses a diff from that base commit
+to the current working tree:
+
+```bash
+git diff <merge-base-or-base-ref> --no-ext-diff --unified=4 --diff-filter=ACMRT --
+```
+
+It includes:
+
+- committed changes on the current branch since the selected base;
+- tracked staged or unstaged local edits on top of those commits;
+- staged new files;
+- renamed, copied, modified, and type-changed files.
+
+It does not include:
+
+- untracked files that have not been staged with `git add`;
+- deleted files, because the current diff filter excludes `D`;
+- remote branches that are not already present as local remote-tracking refs.
+
+Branch search lists local branches only. Existing remote-tracking refs such as
+`origin/main` can be entered manually if already present locally, but inline-chat
+does not list, query, or fetch remote branches.
+
+If the selected base is the current branch itself, for example reviewing
+`Against main` while `HEAD` is also `main`, the diff is empty unless there are
+tracked local edits after the latest commit.
+
+### `Commit`
+
+`Commit` reviews one selected commit. It is for looking at changes that are
+already committed, including an initial commit that cannot appear in
+`Working tree` after it has been committed.
+
+The review diff is equivalent to:
+
+```bash
+git show --format= --no-ext-diff --unified=4 --diff-filter=ACMRT <commit> --
+```
+
+It includes:
+
+- files changed by that specific commit;
+- added files from an initial commit;
+- renamed, copied, modified, and type-changed files.
+
+It does not include:
+
+- later commits on the same branch;
+- staged or unstaged working-tree edits;
+- untracked files;
+- deleted files, because the current diff filter excludes `D`.
+
+When browsing a file in this mode, inline-chat reads the file content from the
+selected commit, so comments are anchored to that committed snapshot rather than
+to the current working tree.
 
 Inline comments include a normalized review target and `reviewKey`, so Codex can
 distinguish a working-tree comment from a base-branch or commit review comment.
