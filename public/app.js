@@ -272,7 +272,10 @@ function renderRepo() {
     el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
     el("span", { className: "branch-badge", title: `Current branch: ${branch}` }, branch),
     head ? el("span", { className: "repo-head" }, head) : undefined,
-    el("span", { className: "repo-stats" }, `+${totals.additions} -${totals.deletions}`),
+    el("span", { className: "repo-stats" },
+      el("span", { className: "stat-add" }, `+${totals.additions}`),
+      el("span", { className: "stat-delete" }, `-${totals.deletions}`),
+    ),
   );
 }
 
@@ -1245,14 +1248,33 @@ function scrollToFile(filePath) {
   state.activeFile = filePath;
   state.expandedDiffFiles.add(filePath);
   state.collapsedDiffFiles.delete(filePath);
+  revealFileInTree(filePath);
   renderDiff();
   document.querySelector(`#${cssEscape(fileAnchor(filePath))}`)?.scrollIntoView({ block: "start" });
-  updateActiveFileSelection();
+  updateActiveFileSelection({ scrollIntoView: true });
 }
 
-function updateActiveFileSelection() {
+function revealFileInTree(filePath) {
+  let changed = false;
+  if (!normalizedFileSearch()) {
+    const parts = filePath.split("/");
+    for (let index = 1; index < parts.length; index += 1) {
+      const folderPath = parts.slice(0, index).join("/");
+      if (state.collapsedFolders.delete(folderPath)) changed = true;
+    }
+  }
+  if (changed) renderFiles();
+}
+
+function updateActiveFileSelection(options = {}) {
+  let activeButton = null;
   for (const button of document.querySelectorAll(".file-row")) {
-    button.classList.toggle("is-active", button.dataset.filePath === state.activeFile);
+    const isActive = button.dataset.filePath === state.activeFile;
+    button.classList.toggle("is-active", isActive);
+    if (isActive) activeButton = button;
+  }
+  if (options.scrollIntoView && activeButton) {
+    activeButton.scrollIntoView({ block: "nearest" });
   }
 }
 

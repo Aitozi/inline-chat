@@ -59,6 +59,24 @@ body {
   margin: 0;
 }
 
+.brand-title {
+  align-items: center;
+  display: inline-flex;
+  gap: 10px;
+}
+
+.brand-icon {
+  display: block;
+  flex: 0 0 auto;
+  height: 32px;
+  width: 32px;
+}
+
+.launcher-header .brand-icon {
+  height: 40px;
+  width: 40px;
+}
+
 .launcher-header p {
   color: var(--muted);
   margin: 6px 0 0;
@@ -199,6 +217,12 @@ button.primary {
 .repo-head,
 .repo-stats {
   flex: 0 0 auto;
+}
+
+.repo-stats {
+  display: inline-flex;
+  font-weight: 700;
+  gap: 4px;
 }
 
 .toolbar {
