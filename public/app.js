@@ -8,6 +8,7 @@ const state = {
   refs: { branches: [], commits: [] },
   diffFiles: [],
   activeFile: null,
+  activeCommentId: null,
   fileSearch: "",
   comments: [],
   currentReviewTarget: null,
@@ -38,6 +39,8 @@ const elements = {
   repoFormError: document.querySelector("#repoFormError"),
   repoMeta: document.querySelector("#repoMeta"),
   refreshButton: document.querySelector("#refreshButton"),
+  prevCommentButton: document.querySelector("#prevCommentButton"),
+  nextCommentButton: document.querySelector("#nextCommentButton"),
   openOnlyButton: document.querySelector("#openOnlyButton"),
   allCommentsButton: document.querySelector("#allCommentsButton"),
   reviewMode: document.querySelector("#reviewMode"),
@@ -104,6 +107,8 @@ function showRepoError(message) {
 }
 
 elements.refreshButton.addEventListener("click", () => refresh());
+elements.prevCommentButton.addEventListener("click", () => jumpComment("previous"));
+elements.nextCommentButton.addEventListener("click", () => jumpComment("next"));
 elements.openOnlyButton.addEventListener("click", () => setStatusFilter("open"));
 elements.allCommentsButton.addEventListener("click", () => setStatusFilter(undefined));
 elements.reviewMode.addEventListener("change", () => {
@@ -169,6 +174,7 @@ async function refresh(options = {}) {
   renderFiles();
   renderCommentsPanel();
   renderDiff();
+  updateCommentJumpControls();
   if (scrollState) restoreScrollState(scrollState);
   loadReviewRefs();
 }
@@ -931,6 +937,7 @@ function locateComment(comment) {
 
 function renderCommentsPanel() {
   elements.commentsList.replaceChildren();
+  updateCommentJumpControls();
   if (state.comments.length === 0) {
     elements.commentsList.append(el("div", { className: "muted" }, "No comments."));
     return;
@@ -942,7 +949,8 @@ function renderCommentsPanel() {
 
 function renderCommentCard(comment, options = {}) {
   const card = el("article", {
-    className: `comment-card${comment.status === "resolved" ? " is-resolved" : ""}${comment.outdated ? " is-outdated" : ""}${comment.outOfScope ? " is-out-of-scope" : ""}`,
+    className: `comment-card${comment.status === "resolved" ? " is-resolved" : ""}${comment.outdated ? " is-outdated" : ""}${comment.outOfScope ? " is-out-of-scope" : ""}${comment.id === state.activeCommentId ? " is-active-comment" : ""}`,
+    "data-comment-id": comment.id,
   });
   const locationLine = comment.currentStartLine ?? comment.startLine;
   const location = el(
@@ -984,6 +992,70 @@ function renderCommentCard(comment, options = {}) {
     card.append(actions);
   }
   return card;
+}
+
+function navigableComments() {
+  const fileIndex = new Map(state.diffFiles.map((file, index) => [file.path, index]));
+  return state.comments
+    .filter((comment) =>
+      !comment.outOfScope
+      && !comment.outdated
+      && reviewTargetMatches(comment.reviewTarget)
+      && fileIndex.has(comment.filePath)
+      && Number.isFinite(comment.currentStartLine ?? comment.startLine)
+    )
+    .map((comment) => ({
+      ...comment,
+      jumpLine: comment.currentStartLine ?? comment.startLine,
+      sortFileIndex: fileIndex.get(comment.filePath),
+    }))
+    .sort((a, b) =>
+      a.sortFileIndex - b.sortFileIndex
+      || a.jumpLine - b.jumpLine
+      || a.id.localeCompare(b.id)
+    );
+}
+
+function updateCommentJumpControls() {
+  const comments = navigableComments();
+  const count = comments.length;
+  if (state.activeCommentId && !comments.some((comment) => comment.id === state.activeCommentId)) {
+    state.activeCommentId = null;
+  }
+  elements.prevCommentButton.disabled = count === 0;
+  elements.nextCommentButton.disabled = count === 0;
+  elements.prevCommentButton.title = count ? `Previous comment (${count} available)` : "No comments to jump to";
+  elements.nextCommentButton.title = count ? `Next comment (${count} available)` : "No comments to jump to";
+}
+
+function jumpComment(direction) {
+  const comments = navigableComments();
+  if (comments.length === 0) return;
+  let index = comments.findIndex((comment) => comment.id === state.activeCommentId);
+  if (index === -1) index = nearestCommentIndex(comments, direction);
+  else index = direction === "next" ? index + 1 : index - 1;
+  if (index < 0) index = comments.length - 1;
+  if (index >= comments.length) index = 0;
+  const comment = comments[index];
+  state.activeCommentId = comment.id;
+  scrollToLine(comment.filePath, comment.jumpLine);
+  renderCommentsPanel();
+}
+
+function nearestCommentIndex(comments, direction) {
+  const visible = comments
+    .map((comment, index) => ({
+      index,
+      row: document.querySelector(`#${cssEscape(lineAnchor(comment.filePath, comment.jumpLine))}`),
+    }))
+    .filter((item) => item.row);
+  if (visible.length === 0) return direction === "next" ? 0 : comments.length - 1;
+  const editorTop = elements.editor.getBoundingClientRect().top;
+  const threshold = editorTop + 96;
+  if (direction === "next") {
+    return visible.find((item) => item.row.getBoundingClientRect().top > threshold)?.index ?? 0;
+  }
+  return visible.findLast((item) => item.row.getBoundingClientRect().top < threshold)?.index ?? comments.length - 1;
 }
 
 function renderMessage(message) {

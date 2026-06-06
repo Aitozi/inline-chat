@@ -209,6 +209,22 @@ button.primary {
   justify-content: flex-end;
 }
 
+.comment-jump-controls {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+}
+
+.comment-jump-controls button {
+  min-width: 0;
+}
+
+.comment-jump-controls button:disabled {
+  color: #8c959f;
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
 .control {
   display: grid;
   gap: 4px;
@@ -844,6 +860,11 @@ button:focus {
 
 .comment-card.is-out-of-scope {
   border-color: #d8dee4;
+}
+
+.comment-card.is-active-comment {
+  border-color: #0969da;
+  box-shadow: 0 0 0 2px #0969da22;
 }
 
 .comment-card-header {
