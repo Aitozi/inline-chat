@@ -276,8 +276,9 @@ function setCommentsCollapsed(collapsed) {
   localStorage.setItem(`${storagePrefix}.commentsCollapsed`, String(collapsed));
   elements.workspace.classList.toggle("comments-collapsed", collapsed);
   elements.commentsPanel.classList.toggle("is-collapsed", collapsed);
-  elements.toggleCommentsPanel.textContent = collapsed ? "Show" : "Hide";
+  elements.toggleCommentsPanel.textContent = collapsed ? "<<" : ">>";
   elements.toggleCommentsPanel.title = collapsed ? "Show comments" : "Hide comments";
+  elements.toggleCommentsPanel.setAttribute("aria-label", collapsed ? "Show comments" : "Hide comments");
   elements.toggleCommentsPanel.setAttribute("aria-expanded", String(!collapsed));
 }
 
@@ -766,22 +767,27 @@ function renderFoldRow(file, oldStart, newStart, count) {
   const label = state.loadingFolds.has(key)
     ? "Loading unmodified lines..."
     : state.foldErrors.get(key) ?? `${count} unmodified ${count === 1 ? "line" : "lines"}`;
-  const button = el(
-    "button",
-    {
-      className: `diff-fold-row${state.foldErrors.has(key) ? " has-error" : ""}`,
-      type: "button",
-      title: "Expand unmodified lines",
-    },
-    el("div", { className: "fold-icon" }, "v"),
-    el("div", { className: "fold-label" }, label),
-  );
-  button.addEventListener("click", () => expandFold(file.path, key));
-  return button;
+  return renderFoldToggle({
+    label,
+    title: "Expand unmodified lines",
+    icon: "v",
+    className: state.foldErrors.has(key) ? " has-error" : "",
+    onClick: () => expandFold(file.path, key),
+  });
 }
 
 function renderExpandedFold(file, oldStart, newStart, count, key) {
   const fragment = document.createDocumentFragment();
+  fragment.append(renderFoldToggle({
+    label: `${count} unmodified ${count === 1 ? "line" : "lines"}`,
+    title: "Collapse unmodified lines",
+    icon: "^",
+    className: " is-expanded",
+    onClick: () => {
+      state.expandedFolds.delete(key);
+      renderDiffPreservingEditorScroll();
+    },
+  }));
   const lines = state.fileTextCache.get(fileContentCacheKey(file.path)) ?? [];
   for (let index = 0; index < count; index += 1) {
     fragment.append(renderDiffLine(file, {
@@ -791,18 +797,23 @@ function renderExpandedFold(file, oldStart, newStart, count, key) {
       content: lines[newStart + index - 1] ?? "",
     }));
   }
-  const collapseButton = el(
-    "button",
-    { className: "diff-fold-row is-expanded", type: "button", title: "Collapse unmodified lines" },
-    el("div", { className: "fold-icon" }, "^"),
-    el("div", { className: "fold-label" }, `Hide ${count} unmodified ${count === 1 ? "line" : "lines"}`),
-  );
-  collapseButton.addEventListener("click", () => {
-    state.expandedFolds.delete(key);
-    renderDiffPreservingEditorScroll();
-  });
-  fragment.append(collapseButton);
   return fragment;
+}
+
+function renderFoldToggle({ label, title, icon, className = "", onClick }) {
+  const button = el(
+    "button",
+    {
+      className: `diff-fold-row${className}`,
+      type: "button",
+      title,
+      "aria-label": title,
+    },
+    el("div", { className: "fold-icon" }, icon),
+    el("div", { className: "fold-label" }, label),
+  );
+  button.addEventListener("click", onClick);
+  return button;
 }
 
 async function expandFold(filePath, key) {

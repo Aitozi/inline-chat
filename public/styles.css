@@ -316,7 +316,7 @@ button.primary {
 }
 
 .comments-panel.is-collapsed {
-  grid-template-rows: 1fr;
+  grid-template-rows: auto 1fr;
 }
 
 .panel-header {
@@ -346,13 +346,15 @@ button.primary {
 }
 
 .panel-toggle {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
   min-height: 28px;
-  min-width: 0;
-  padding: 0 8px;
+  min-width: 28px;
+  padding: 0;
 }
 
 .comments-panel.is-collapsed .comments-header {
-  align-items: center;
   border-bottom: 0;
   display: flex;
   justify-content: center;
@@ -366,9 +368,8 @@ button.primary {
 }
 
 .comments-panel.is-collapsed .panel-toggle {
-  height: 100%;
+  height: 28px;
   padding: 0;
-  writing-mode: vertical-rl;
 }
 
 .editor-header {
