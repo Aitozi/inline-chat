@@ -56,6 +56,13 @@ function resolveRequestRepoRoot(url, defaultRepoRoot) {
 }
 
 async function routeApi({ request, response, repoRoot, url }) {
+  if (request.method === "GET" && url.pathname === "/api/resolve-repo") {
+    const input = url.searchParams.get("repo");
+    if (!input) return sendJson(response, 400, { error: "Missing repo path." });
+    sendJson(response, 200, { repoRoot: resolveExistingRepoRoot(input) });
+    return;
+  }
+
   if (request.method === "GET" && url.pathname === "/api/repo") {
     sendJson(response, 200, {
       app: "inline-chat",
@@ -140,6 +147,23 @@ async function routeApi({ request, response, repoRoot, url }) {
   }
 
   sendJson(response, 404, { error: "Not found." });
+}
+
+function resolveExistingRepoRoot(input) {
+  const absolute = path.resolve(input);
+  if (!fs.existsSync(absolute)) {
+    throw new Error(`Path does not exist: ${input}`);
+  }
+  if (!fs.statSync(absolute).isDirectory()) {
+    throw new Error(`Path is not a directory: ${input}`);
+  }
+  const repoRoot = resolveRepoRoot(absolute);
+  try {
+    fs.statSync(path.join(repoRoot, ".git"));
+  } catch {
+    throw new Error(`Path is not inside a git repository: ${input}`);
+  }
+  return repoRoot;
 }
 
 function serveStatic(response, pathname) {

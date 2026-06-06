@@ -36,6 +36,66 @@ body {
   color: var(--text);
 }
 
+.repo-launcher {
+  align-items: center;
+  display: flex;
+  min-height: 100vh;
+  padding: 32px;
+}
+
+.launcher-panel {
+  margin: 0 auto;
+  max-width: 760px;
+  width: 100%;
+}
+
+.launcher-header {
+  margin-bottom: 20px;
+}
+
+.launcher-header h1 {
+  font-size: 28px;
+  line-height: 1.2;
+  margin: 0;
+}
+
+.launcher-header p {
+  color: var(--muted);
+  margin: 6px 0 0;
+}
+
+.repo-form {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  padding: 16px;
+}
+
+.repo-input-label {
+  color: var(--muted);
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.repo-input-row {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.repo-input-row input {
+  width: 100%;
+}
+
+.repo-form-error {
+  color: #cf222e;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
 button,
 select,
 input,

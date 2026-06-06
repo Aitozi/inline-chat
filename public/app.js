@@ -20,6 +20,11 @@ const state = {
 };
 
 const elements = {
+  appShell: document.querySelector("#appShell"),
+  repoLauncher: document.querySelector("#repoLauncher"),
+  repoForm: document.querySelector("#repoForm"),
+  repoInput: document.querySelector("#repoInput"),
+  repoFormError: document.querySelector("#repoFormError"),
   repoMeta: document.querySelector("#repoMeta"),
   refreshButton: document.querySelector("#refreshButton"),
   openOnlyButton: document.querySelector("#openOnlyButton"),
@@ -38,6 +43,49 @@ const elements = {
   commentsList: document.querySelector("#commentsList"),
   commentFormTemplate: document.querySelector("#commentFormTemplate"),
 };
+
+if (!state.repoParam) {
+  showRepoLauncher();
+} else {
+  await startReview();
+}
+
+function showRepoLauncher() {
+  elements.appShell.hidden = true;
+  elements.repoLauncher.hidden = false;
+  elements.repoInput.value = localStorage.getItem("inline-chat.lastRepo") ?? "";
+  elements.repoInput.focus();
+}
+
+async function startReview() {
+  elements.repoLauncher.hidden = true;
+  elements.appShell.hidden = false;
+  await refresh();
+}
+
+elements.repoForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = elements.repoInput.value.trim();
+  if (!input) {
+    showRepoError("Enter a repository directory.");
+    return;
+  }
+  elements.repoFormError.hidden = true;
+  try {
+    const payload = await getJson(`/api/resolve-repo?repo=${encodeURIComponent(input)}`);
+    localStorage.setItem("inline-chat.lastRepo", payload.repoRoot);
+    const url = new URL(window.location.href);
+    url.searchParams.set("repo", payload.repoRoot);
+    window.location.href = url.toString();
+  } catch (error) {
+    showRepoError(error.message);
+  }
+});
+
+function showRepoError(message) {
+  elements.repoFormError.textContent = message;
+  elements.repoFormError.hidden = false;
+}
 
 elements.refreshButton.addEventListener("click", () => refresh());
 elements.openOnlyButton.addEventListener("click", () => setStatusFilter("open"));
@@ -66,8 +114,6 @@ elements.commitRef.addEventListener("change", () => {
   refresh();
 });
 elements.editor.addEventListener("scroll", updateActiveFileFromScroll);
-
-await refresh();
 
 async function refresh() {
   const [repo, comments] = await Promise.all([

@@ -17,8 +17,9 @@ Local pre-commit code review surface for Codex workflows.
 npm start
 ```
 
-Then open the review URL printed by the server. One inline-chat service can
-review multiple repositories by opening different URLs with `?repo=<repo-root>`.
+Then open `http://localhost:48231/`, enter a local git repository directory,
+and open the generated review page. One inline-chat service can review multiple
+repositories by opening different URLs with `?repo=<repo-root>`.
 
 ## CLI
 
