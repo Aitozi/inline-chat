@@ -755,14 +755,14 @@ function renderMessage(message) {
 
 function renderReplyForm(comment) {
   const form = el("form", { className: "reply-form" },
-    el("textarea", { name: "body", rows: "2", placeholder: "Reply as Codex" }),
+    el("textarea", { name: "body", rows: "2", placeholder: "Reply as user" }),
     el("div", { className: "form-actions" }, el("button", { type: "submit" }, "Reply")),
   );
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const body = new FormData(form).get("body").trim();
     if (!body) return;
-    await postJson(`/api/comments/${encodeURIComponent(comment.id)}/reply`, { body, author: "codex" });
+    await postJson(`/api/comments/${encodeURIComponent(comment.id)}/reply`, { body, author: "user" });
     await refresh();
   });
   return form;
