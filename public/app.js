@@ -861,7 +861,7 @@ function lineCommentButton(file, line) {
   const button = el("button", {
     className: "line-comment-button",
     type: "button",
-    title: `Comment on line ${line.newLine}`,
+    title: `Add question or task on line ${line.newLine}`,
   }, "+");
   button.addEventListener("click", () => openInlineForm(file, line));
   return button;
@@ -877,11 +877,14 @@ function openInlineForm(file, line) {
     row.append(container);
   }
   const form = elements.commentFormTemplate.content.firstElementChild.cloneNode(true);
+  setupCommentIntentControls(form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const body = new FormData(form).get("body").trim();
+    const data = new FormData(form);
+    const body = data.get("body").trim();
+    const intent = data.get("intent") === "task" ? "task" : "question";
     if (!body) return;
-    await postJson("/api/comments", buildCommentPayload(file, line, body));
+    await postJson("/api/comments", buildCommentPayload(file, line, body, intent));
     await refresh();
     document.querySelector(`#${cssEscape(lineAnchor(file.path, line.newLine))}`)?.scrollIntoView({ block: "center" });
   });
@@ -890,7 +893,21 @@ function openInlineForm(file, line) {
   form.querySelector("textarea").focus();
 }
 
-function buildCommentPayload(file, line, body) {
+function setupCommentIntentControls(form) {
+  const textarea = form.querySelector("textarea");
+  const submitButton = form.querySelector('button[type="submit"]');
+  const sync = () => {
+    const intent = new FormData(form).get("intent") === "task" ? "task" : "question";
+    textarea.placeholder = intent === "task" ? "Tell Codex what to change" : "Ask Codex to explain this code";
+    submitButton.textContent = intent === "task" ? "Add task" : "Add question";
+  };
+  for (const input of form.querySelectorAll('input[name="intent"]')) {
+    input.addEventListener("change", sync);
+  }
+  sync();
+}
+
+function buildCommentPayload(file, line, body, intent) {
   const hunkLines = file.hunks.flatMap((hunk) => hunk.lines);
   const index = hunkLines.indexOf(line);
   return {
@@ -902,6 +919,7 @@ function buildCommentPayload(file, line, body) {
     contextBefore: hunkLines.slice(Math.max(0, index - 3), index).map((item) => item.content),
     contextAfter: hunkLines.slice(index + 1, index + 4).map((item) => item.content),
     reviewTarget: state.currentReviewTarget ?? { ...state.review },
+    intent,
     body,
   };
 }
@@ -967,6 +985,7 @@ function renderCommentCard(comment, options = {}) {
     el("div", { className: "comment-card-header" },
       location,
       el("div", { className: "comment-badges" },
+        el("span", { className: `comment-intent ${comment.intent === "task" ? "task" : "question"}` }, comment.intent === "task" ? "task" : "question"),
         comment.outOfScope ? el("span", { className: "comment-status other" }, "other review") : undefined,
         comment.outdated ? el("span", { className: "comment-status outdated" }, "outdated") : undefined,
         el("span", { className: `comment-status ${comment.status}` }, comment.status),

@@ -105,9 +105,19 @@
 
     <template id="commentFormTemplate">
       <form class="inline-form">
-        <textarea name="body" rows="3" placeholder="Write an inline comment"></textarea>
+        <div class="intent-control" role="radiogroup" aria-label="Comment intent">
+          <label>
+            <input type="radio" name="intent" value="question" checked />
+            <span>Question</span>
+          </label>
+          <label>
+            <input type="radio" name="intent" value="task" />
+            <span>Task</span>
+          </label>
+        </div>
+        <textarea name="body" rows="3" placeholder="Ask Codex to explain this code"></textarea>
         <div class="form-actions">
-          <button type="submit">Comment</button>
+          <button type="submit">Add question</button>
           <button type="button" data-action="cancel">Cancel</button>
         </div>
       </form>

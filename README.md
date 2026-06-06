@@ -31,6 +31,7 @@ repositories by opening different URLs with `?repo=<repo-root>`.
 node ./bin/inline-chat.js comments list --open --json
 node ./bin/inline-chat.js comments watch --json --repo /path/to/repo
 node ./bin/inline-chat.js comments show <comment-id> --json
+node ./bin/inline-chat.js comments create --file <path> --line <n> --body "Why is this needed?" --intent question
 node ./bin/inline-chat.js comments reply <comment-id> --body "Fixed in the working tree."
 node ./bin/inline-chat.js comments update <comment-id> --body "Corrected reply text."
 node ./bin/inline-chat.js comments resolve <comment-id>
@@ -63,6 +64,23 @@ inline-chat supports two different local review intents:
 
 The comment store is shared by both workflows. The expected behavior is decided
 by the active agent workflow, not by the storage path alone.
+
+Each inline comment also has an intent:
+
+- `Question`: ask Codex to explain code, behavior, or risk. Codex should reply
+  in the thread and not modify code.
+- `Task`: tell Codex what should change. Codex may only modify code when the
+  active workflow is `Agent-directed code changes`; in human code review, a
+  task remains discussion unless the user explicitly authorizes edits.
+
+The effective behavior is:
+
+- `Human code review` + `Question`: reply only.
+- `Human code review` + `Task`: reply only, or ask for explicit authorization
+  before changing code.
+- `Agent-directed code changes` + `Question`: reply only.
+- `Agent-directed code changes` + `Task`: modify code, validate, reply, and
+  resolve when complete if that is the active convention.
 
 ## Review modes
 

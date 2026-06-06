@@ -215,7 +215,9 @@ export function listComments(repoRoot, filters = {}) {
   const comments = new Map();
   for (const event of readEvents(repoRoot)) {
     if (event.type === "comment_created") {
-      comments.set(event.comment.id, structuredClone(event.comment));
+      const comment = structuredClone(event.comment);
+      comment.intent = normalizeCommentIntent(comment.intent);
+      comments.set(event.comment.id, comment);
       continue;
     }
     const comment = comments.get(event.commentId);
@@ -270,6 +272,7 @@ export function createComment(repoRoot, input) {
     contextBefore: input.contextBefore ?? [],
     contextAfter: input.contextAfter ?? [],
     reviewTarget: normalizeReviewTarget(repoRoot, input.reviewTarget ?? { mode: "working" }),
+    intent: normalizeCommentIntent(input.intent),
     status: "open",
     createdAt: now,
     updatedAt: now,
@@ -284,6 +287,10 @@ export function createComment(repoRoot, input) {
   };
   appendEvent(repoRoot, { type: "comment_created", comment });
   return comment;
+}
+
+export function normalizeCommentIntent(intent) {
+  return intent === "task" ? "task" : "question";
 }
 
 export function addReply(repoRoot, commentId, input) {

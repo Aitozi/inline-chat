@@ -37,6 +37,14 @@ Classify the active task before acting:
 
 If the user did not explicitly ask for code changes, default to `human-review`.
 
+Also inspect each comment's `intent`:
+
+- `question`: the user expects an explanation or answer.
+- `task`: the user is giving Codex a requested action.
+
+Only `agent-fix` plus `task` authorizes code edits. In every other combination,
+reply in the thread without modifying code unless the user explicitly asks.
+
 ## Human Review Rules
 
 In `human-review` mode:
@@ -91,6 +99,7 @@ Repo: <absolute repo path>
 Workflow: human-review | agent-fix
 Review target: <mode/base/commit/range>
 Comment id: <id>
+Comment intent: question | task
 
 Please inspect this inline-chat comment, follow the workflow rules, and reply
 through the inline-chat CLI. Modify code only in agent-fix mode.

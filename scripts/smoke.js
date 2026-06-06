@@ -126,6 +126,7 @@ const comment = createComment(dir, {
   filePath: "sample.js",
   startLine: 1,
   reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }),
+  intent: "task",
   body: "Please rename this.",
 });
 const otherTargetComment = createComment(dir, {
@@ -201,6 +202,7 @@ assert.equal(comments.length, 3);
 const resolvedComment = comments.find((item) => item.id === comment.id);
 assert.equal(resolvedComment.status, "resolved");
 assert.equal(resolvedComment.thread.length, 2);
+assert.equal(resolvedComment.intent, "task");
 assert.equal(resolvedComment.reviewTarget.mode, "base");
 assert.equal(resolvedComment.reviewTarget.base, defaultBranch);
 execFileSync("git", ["add", "sample.js"], { cwd: dir, stdio: "ignore" });

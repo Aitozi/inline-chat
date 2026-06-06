@@ -22,7 +22,7 @@ Usage:
   inline-chat comments list [--open] [--json] [--repo .]
   inline-chat comments watch [--json] [--once] [--include-existing] [--interval 2] [--repo .]
   inline-chat comments show <id> [--json] [--repo .]
-  inline-chat comments create --file <path> --line <n> --body <text> [--repo .]
+  inline-chat comments create --file <path> --line <n> --body <text> [--intent question|task] [--repo .]
   inline-chat comments reply <id> --body <text> [--repo .]
   inline-chat comments update <id> --body <text> [--message <message-id>] [--repo .]
   inline-chat comments resolve <id> [--repo .]
@@ -248,6 +248,7 @@ async function main() {
       startLine,
       endLine: Number(readFlag(args, "--end-line", String(startLine))),
       side: readFlag(args, "--side", "working"),
+      intent: readFlag(args, "--intent", "question"),
       body,
       author: "user",
     });

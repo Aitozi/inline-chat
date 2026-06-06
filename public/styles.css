@@ -794,6 +794,62 @@ textarea {
   width: 100%;
 }
 
+.intent-control {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 8px;
+  max-width: 260px;
+}
+
+.intent-control label {
+  cursor: pointer;
+  min-width: 0;
+}
+
+.intent-control input {
+  height: 1px;
+  min-height: 0;
+  min-width: 0;
+  opacity: 0;
+  position: absolute;
+  width: 1px;
+}
+
+.intent-control span {
+  align-items: center;
+  background: #fff;
+  border: 1px solid var(--panel-border);
+  color: var(--muted);
+  display: flex;
+  font-size: 12px;
+  font-weight: 600;
+  height: 30px;
+  justify-content: center;
+  padding: 0 12px;
+}
+
+.intent-control label:first-child span {
+  border-radius: 6px 0 0 6px;
+}
+
+.intent-control label:last-child span {
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+}
+
+.intent-control input:checked + span {
+  background: #ddf4ff;
+  border-color: #54aeff;
+  color: #0969da;
+}
+
+.intent-control input:focus + span {
+  outline: 2px solid #0969da33;
+  outline-offset: 1px;
+  position: relative;
+  z-index: 1;
+}
+
 textarea:focus,
 select:focus,
 input:focus,
@@ -920,12 +976,21 @@ button:focus {
   gap: 6px;
 }
 
+.comment-intent,
 .comment-status {
   border-radius: 999px;
   color: #fff;
   font-size: 11px;
   padding: 2px 7px;
   text-transform: uppercase;
+}
+
+.comment-intent.question {
+  background: #57606a;
+}
+
+.comment-intent.task {
+  background: #8250df;
 }
 
 .comment-status.open {
