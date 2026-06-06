@@ -114,6 +114,100 @@ body {
   margin: 8px 0 0;
 }
 
+.repo-summary {
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 16px;
+}
+
+.repo-summary-path {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-picker {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  margin-top: 16px;
+  padding: 16px;
+}
+
+.session-picker-header {
+  align-items: center;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.session-picker-header h2 {
+  font-size: 16px;
+  margin: 0;
+}
+
+.new-session-controls {
+  align-items: end;
+  border-bottom: 1px solid var(--panel-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+}
+
+.new-session-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.session-list {
+  display: grid;
+  gap: 10px;
+}
+
+.session-card {
+  align-items: center;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 12px;
+}
+
+.session-card h3 {
+  font-size: 14px;
+  margin: 0 0 6px;
+}
+
+.session-card-actions {
+  display: grid;
+  gap: 8px;
+  justify-items: stretch;
+}
+
+.session-meta,
+.session-counts,
+.session-empty {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
+
+.session-counts {
+  margin-top: 4px;
+}
+
 button,
 select,
 input,
@@ -157,6 +251,18 @@ button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
+}
+
+button.ghost {
+  background: #ffffff;
+}
+
+button.danger {
+  color: #cf222e;
+}
+
+button.danger:hover {
+  border-color: #cf222e;
 }
 
 .app-shell {
@@ -209,6 +315,20 @@ button.primary {
   font-weight: 600;
   line-height: 18px;
   max-width: 220px;
+  overflow: hidden;
+  padding: 0 8px;
+  text-overflow: ellipsis;
+}
+
+.session-badge {
+  background: #f6f8fa;
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  color: var(--text);
+  flex: 0 0 auto;
+  font-weight: 600;
+  line-height: 18px;
+  max-width: 280px;
   overflow: hidden;
   padding: 0 8px;
   text-overflow: ellipsis;
@@ -431,7 +551,7 @@ button.primary {
   color: var(--text);
   display: grid;
   gap: 6px;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
   min-height: 26px;
   padding: 0 8px 0 calc(8px + var(--depth) * 12px);
   text-align: left;
@@ -458,12 +578,12 @@ button.primary {
   align-items: center;
   border-radius: 4px;
   display: flex;
-  font-size: 10px;
+  font-size: 8px;
   font-weight: 700;
   height: 18px;
   justify-content: center;
   line-height: 1;
-  width: 22px;
+  width: 26px;
 }
 
 .kind-js {
@@ -471,16 +591,19 @@ button.primary {
   color: #8a5a00;
 }
 
+.kind-ts {
+  background: #ddf4ff;
+  color: #0969da;
+}
+
 .kind-java {
   background: #ffe2d6;
   color: #b42318;
-  font-size: 13px;
 }
 
 .kind-scala {
   background: #fdd8d8;
   color: #a40e26;
-  font-size: 14px;
 }
 
 .kind-css {
@@ -496,6 +619,97 @@ button.primary {
 .kind-md {
   background: #ddf4ff;
   color: #0969da;
+}
+
+.kind-python {
+  background: #fff8c5;
+  color: #7d4e00;
+}
+
+.kind-go {
+  background: #ddf4ff;
+  color: #0969da;
+}
+
+.kind-rust {
+  background: #ffebe9;
+  color: #9a3412;
+}
+
+.kind-c,
+.kind-cpp {
+  background: #eaeef2;
+  color: #57606a;
+}
+
+.kind-kotlin {
+  background: #e2d8ff;
+  color: #5a32a3;
+}
+
+.kind-shell {
+  background: #dafbe1;
+  color: #116329;
+}
+
+.kind-sql,
+.kind-data {
+  background: #ddf4ff;
+  color: #0550ae;
+}
+
+.kind-json,
+.kind-config,
+.kind-xml {
+  background: #fff1b8;
+  color: #7d4e00;
+}
+
+.kind-git {
+  background: #ffebe9;
+  color: #cf222e;
+}
+
+.kind-docker {
+  background: #ddf4ff;
+  color: #0969da;
+}
+
+.kind-build,
+.kind-package {
+  background: #eaeef2;
+  color: #57606a;
+}
+
+.kind-text,
+.kind-doc {
+  background: #f6f8fa;
+  color: #57606a;
+}
+
+.kind-image {
+  background: #dafbe1;
+  color: #116329;
+}
+
+.kind-pdf {
+  background: #ffebe9;
+  color: #cf222e;
+}
+
+.kind-sheet {
+  background: #dafbe1;
+  color: #116329;
+}
+
+.kind-slide {
+  background: #fff1b8;
+  color: #7d4e00;
+}
+
+.kind-archive {
+  background: #e2d8ff;
+  color: #5a32a3;
 }
 
 .kind-file {

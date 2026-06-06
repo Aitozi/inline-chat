@@ -9,12 +9,14 @@ import {
   changeStatus,
   createComment,
   deleteComment,
+  commentsStoragePath,
   listComments,
   normalizeReviewTarget,
   resolveRepoRoot,
   updateMessage,
 } from "../src/comments.js";
 import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
+import { createReviewSession, getReviewSession, listReviewSessions, migrateLegacyCommentsToSessions } from "../src/sessions.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-"));
 const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-other-"));
@@ -220,16 +222,6 @@ execFileSync("git", ["commit", "-m", "Update sample"], {
   env: gitEnv,
   stdio: "ignore",
 });
-assert.deepEqual(listRepoFiles(dir, { mode: "range", start: initialCommit, end: "HEAD" }), ["sample.js"]);
-assert.equal(readTextFile(dir, "sample.js", { mode: "range", start: initialCommit, end: "HEAD" }).includes("value = 2"), true);
-const rangeDiff = getReviewDiff(dir, { mode: "range", start: initialCommit, end: "HEAD" });
-assert.equal(rangeDiff.length, 1);
-assert.equal(rangeDiff[0].path, "sample.js");
-assert.equal(rangeDiff[0].additions, 1);
-assert.equal(rangeDiff[0].deletions, 1);
-const rangeTarget = normalizeReviewTarget(dir, { mode: "range", start: initialCommit, end: "HEAD" });
-assert.equal(rangeTarget.mode, "range");
-assert.equal(rangeTarget.startCommit, initialCommit);
 const changedTargetComments = listComments(dir, { reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }) });
 const changedTargetComment = changedTargetComments.find((item) => item.id === comment.id);
 const legacyChangedTargetComment = changedTargetComments.find((item) => item.id === legacyTargetComment.id);
@@ -257,9 +249,8 @@ const otherDiffPayload = await otherDiffResponse.json();
 assert.deepEqual(otherDiffPayload.files.map((file) => file.path), ["other.js"]);
 const rangeDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?mode=range&start=${encodeURIComponent(initialCommit)}&end=HEAD`);
 const rangeDiffPayload = await rangeDiffResponse.json();
-assert.deepEqual(rangeDiffPayload.files.map((file) => file.path), ["sample.js"]);
-assert.equal(rangeDiffPayload.review.mode, "range");
-assert.equal(rangeDiffPayload.review.startCommit, initialCommit);
+assert.equal(rangeDiffResponse.status, 400);
+assert.equal(rangeDiffPayload.error, "Unsupported review mode: range");
 const commentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const commentsPayload = await commentsResponse.json();
 assert.deepEqual(new Set(commentsPayload.comments.map((item) => item.id)), new Set([comment.id, legacyTargetComment.id]));
@@ -276,6 +267,74 @@ const deleteResponse = await fetch(`http://127.0.0.1:${address.port}/api/comment
 });
 assert.equal(deleteResponse.ok, true);
 assert.equal(listComments(dir).some((item) => item.id === apiDeleteComment.id), false);
+const firstSession = createReviewSession(dir, {
+  reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }),
+  title: "First base review",
+});
+const secondSession = createReviewSession(dir, {
+  reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }),
+  title: "Second base review",
+});
+assert.equal(getReviewSession(dir, firstSession.id).title, "First base review");
+assert.deepEqual(new Set(listReviewSessions(dir).map((session) => session.id)), new Set([firstSession.id, secondSession.id]));
+const firstSessionComment = createComment(dir, {
+  filePath: "sample.js",
+  startLine: 1,
+  sessionId: firstSession.id,
+  reviewTarget: firstSession.reviewTarget,
+  body: "First session only.",
+});
+const secondSessionComment = createComment(dir, {
+  filePath: "sample.js",
+  startLine: 1,
+  sessionId: secondSession.id,
+  reviewTarget: secondSession.reviewTarget,
+  body: "Second session only.",
+});
+assert.deepEqual(listComments(dir, { sessionId: firstSession.id }).map((item) => item.id), [firstSessionComment.id]);
+assert.deepEqual(listComments(dir, { sessionId: secondSession.id }).map((item) => item.id), [secondSessionComment.id]);
+const sessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`);
+const sessionsPayload = await sessionsResponse.json();
+assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).comments.open, 1);
+assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).baseCommitSummary.subject, "Update sample");
+const apiSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({ reviewTarget: { mode: "working" }, title: "API working review" }),
+  headers: { "content-type": "application/json" },
+});
+const apiSessionPayload = await apiSessionResponse.json();
+assert.equal(apiSessionPayload.session.title, "API working review");
+const sessionCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}&session=${encodeURIComponent(firstSession.id)}&mode=base&base=${encodeURIComponent(defaultBranch)}`);
+const sessionCommentsPayload = await sessionCommentsResponse.json();
+assert.deepEqual(sessionCommentsPayload.comments.map((item) => item.id), [firstSessionComment.id]);
+const deleteSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(secondSession.id)}?repo=${encodeURIComponent(dir)}`, {
+  method: "DELETE",
+});
+const deleteSessionPayload = await deleteSessionResponse.json();
+assert.equal(deleteSessionResponse.ok, true);
+assert.equal(deleteSessionPayload.deleted, true);
+assert.equal(deleteSessionPayload.session.status, "deleted");
+const afterDeleteSessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`);
+const afterDeleteSessionsPayload = await afterDeleteSessionsResponse.json();
+assert.equal(afterDeleteSessionsPayload.sessions.some((session) => session.id === secondSession.id), false);
+const deletedSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(secondSession.id)}?repo=${encodeURIComponent(dir)}`);
+assert.equal(deletedSessionResponse.status, 404);
+assert.equal(fs.existsSync(path.dirname(commentsStoragePath(dir, secondSession.id))), false);
+assert.deepEqual(listComments(dir, { sessionId: secondSession.id }), []);
+const migration = migrateLegacyCommentsToSessions(dir);
+assert.equal(migration.migrated, true);
+assert.equal(fs.existsSync(migration.markerPath), true);
+assert.equal(listReviewSessions(dir).some((session) => session.legacy), true);
+const legacySessions = listReviewSessions(dir).filter((session) => session.legacy);
+assert.equal(new Set(legacySessions.map((session) => session.reviewTarget.reviewKey)).size, legacySessions.length);
+assert.equal(legacySessions.some((session) => session.title.includes("(base ")), true);
+assert.deepEqual(listComments(dir, { sessionId: firstSession.id }).map((item) => item.id), [firstSessionComment.id]);
+const migratedSessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`);
+const migratedSessionsPayload = await migratedSessionsResponse.json();
+assert.equal(migratedSessionsPayload.sessions.some((session) => session.legacy), true);
+const secondMigration = migrateLegacyCommentsToSessions(dir);
+assert.equal(secondMigration.migrated, false);
+assert.equal(secondMigration.repairedSessionCount, 0);
 await new Promise((resolve) => server.close(resolve));
 
 console.log("smoke ok");

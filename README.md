@@ -8,7 +8,9 @@ Local pre-commit code review surface for Codex workflows.
 - GitHub-style file tree and code review surface.
 - Lightweight syntax highlighting for common source files.
 - Review modes for the working tree, changes against a base branch, or one commit.
-- Git-local comment storage at `.git/inline-chat/comments.jsonl`.
+- Git-local comment storage under `.git/inline-chat/sessions/<session-id>/comments.jsonl`.
+- Review sessions at `.git/inline-chat/sessions.jsonl` so repeated reviews in
+  the same repository do not share active comments by accident.
 - CLI for Codex to list, inspect, reply to, and resolve comments.
 - Review-target isolation so branch/base/commit reviews do not share active
   inline comments by accident.
@@ -28,10 +30,11 @@ repositories by opening different URLs with `?repo=<repo-root>`.
 ## CLI
 
 ```bash
-node ./bin/inline-chat.js comments list --open --json
-node ./bin/inline-chat.js comments watch --json --repo /path/to/repo
+node ./bin/inline-chat.js comments list --open --json --session <session-id>
+node ./bin/inline-chat.js comments watch --json --session <session-id> --repo /path/to/repo
+node ./bin/inline-chat.js comments migrate --repo /path/to/repo
 node ./bin/inline-chat.js comments show <comment-id> --json
-node ./bin/inline-chat.js comments create --file <path> --line <n> --body "Why is this needed?" --intent question
+node ./bin/inline-chat.js comments create --file <path> --line <n> --body "Why is this needed?" --intent question --session <session-id>
 node ./bin/inline-chat.js comments reply <comment-id> --body "Fixed in the working tree."
 node ./bin/inline-chat.js comments update <comment-id> --body "Corrected reply text."
 node ./bin/inline-chat.js comments resolve <comment-id>
@@ -42,7 +45,19 @@ node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
 
 Comments are stored inside the reviewed repository's git directory, so Codex can
 read and update them before code is pushed to a remote review system without
-adding generated review state to the working tree.
+adding generated review state to the working tree. New comments are written to
+the active session's own `comments.jsonl` file.
+
+Each new review should use a review session. The session id is stored on new
+comments and is passed in review URLs as `?session=<session-id>`, which keeps
+multiple reviews of the same repository separate even when they use the same
+branch, base, or commit target.
+
+Run `comments migrate` once in older repositories to split the legacy
+`.git/inline-chat/comments.jsonl` log into per-session comment logs. The command
+creates deterministic legacy sessions for old comments that did not have a
+session id, writes a `.git/inline-chat/comments.jsonl.migrated` marker, and
+leaves the original legacy file in place.
 
 `comments update` edits the latest thread message by appending a
 `message_updated` event to the local JSONL store. Pass `--message <message-id>`
@@ -97,8 +112,11 @@ The effective behavior is:
 
 Inline comments include a normalized review target and `reviewKey`, so Codex can
 distinguish a working-tree comment from a base-branch or commit review comment.
-The append-only log remains shared at `.git/inline-chat/comments.jsonl`, but the
-UI and API filter it to the active review target.
+The UI and API filter comments to the active session.
+
+Review sessions are the hard isolation boundary for repeated reviews. The
+`reviewKey` still records the code target and is used to detect outdated
+comments, but comments from another session are not shown in the active session.
 
 When the selected base ref or working-tree HEAD changes, comments from the same
 review scope are still shown in the comments panel and marked `outdated`. A

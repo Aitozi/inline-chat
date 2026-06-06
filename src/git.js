@@ -85,20 +85,6 @@ export function getReviewDiffText(repoRoot, review = {}) {
         "--",
       ]);
     }
-    if (review.mode === "range" && review.start) {
-      const end = review.end ?? "HEAD";
-      assertLocalRef(repoRoot, review.start);
-      assertLocalRef(repoRoot, end);
-      return runGit(repoRoot, [
-        "diff",
-        "--no-ext-diff",
-        "--unified=4",
-        "--diff-filter=ACMRT",
-        review.start,
-        end,
-        "--",
-      ]);
-    }
     if (review.mode === "base" && review.base) {
       assertLocalRef(repoRoot, review.base);
       return runGit(repoRoot, [
@@ -181,12 +167,19 @@ export function listRecentCommits(repoRoot, limit = 30) {
   }
 }
 
+export function getCommitSummary(repoRoot, ref) {
+  if (!ref) return null;
+  try {
+    const [sha, shortSha, ...subjectParts] = runGit(repoRoot, ["show", "-s", "--format=%H%x09%h%x09%s", ref]).split("\t");
+    return { sha, shortSha, subject: subjectParts.join("\t") };
+  } catch {
+    return null;
+  }
+}
+
 export function listRepoFiles(repoRoot, review = {}) {
   if (review.mode === "commit" && review.commit) {
     return listCommitFiles(repoRoot, review.commit);
-  }
-  if (review.mode === "range" && review.start) {
-    return listChangedFilesInRange(repoRoot, review.start, review.end ?? "HEAD");
   }
   if (review.mode === "base" && review.base) {
     return listChangedFilesAgainstBase(repoRoot, review.base);
@@ -209,20 +202,6 @@ export function listChangedFilesAgainstBase(repoRoot, base) {
     assertLocalRef(repoRoot, base);
     const baseCommit = mergeBase(repoRoot, base) ?? base;
     for (const line of runGit(repoRoot, ["diff", "--name-only", "--diff-filter=ACMRT", baseCommit, "--"]).split("\n")) {
-      if (line) paths.add(normalizeRepoPath(line));
-    }
-  } catch {
-    return [];
-  }
-  return [...paths].sort();
-}
-
-export function listChangedFilesInRange(repoRoot, start, end) {
-  const paths = new Set();
-  try {
-    assertLocalRef(repoRoot, start);
-    assertLocalRef(repoRoot, end);
-    for (const line of runGit(repoRoot, ["diff", "--name-only", "--diff-filter=ACMRT", start, end, "--"]).split("\n")) {
       if (line) paths.add(normalizeRepoPath(line));
     }
   } catch {
@@ -274,9 +253,6 @@ function walk(repoRoot, current, paths) {
 export function readTextFile(repoRoot, filePath, review = {}) {
   if (review.mode === "commit" && review.commit) {
     return readTextFileAtCommit(repoRoot, filePath, review.commit);
-  }
-  if (review.mode === "range" && review.start) {
-    return readTextFileAtCommit(repoRoot, filePath, review.end ?? "HEAD");
   }
   const fullPath = resolveRepoFile(repoRoot, filePath);
   if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {

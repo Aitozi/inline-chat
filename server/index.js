@@ -13,7 +13,14 @@ import {
   resolveRepoRoot,
   updateMessage,
 } from "../src/comments.js";
-import { getDiff, getRepoInfo, getReviewDiff, getReviewRefs, getStatus, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
+import { getCommitSummary, getDiff, getRepoInfo, getReviewDiff, getReviewRefs, getStatus, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
+import {
+  createReviewSession,
+  deleteReviewSession,
+  getReviewSession,
+  listReviewSessions,
+  migrateLegacyCommentsToSessions,
+} from "../src/sessions.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
@@ -32,7 +39,7 @@ export async function startServer({ repoRoot, port }) {
     try {
       await routeRequest({ request, response, defaultRepoRoot });
     } catch (error) {
-      sendJson(response, 500, { error: error.message });
+      sendJson(response, error.statusCode ?? 500, { error: error.message });
     }
   });
 
@@ -75,15 +82,43 @@ async function routeApi({ request, response, repoRoot, url }) {
     return;
   }
 
+  if (request.method === "GET" && url.pathname === "/api/sessions") {
+    sendJson(response, 200, {
+      sessions: listReviewSessions(repoRoot).map((session) => enrichSession(repoRoot, session)),
+    });
+    return;
+  }
+
+  const sessionMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);
+  if (request.method === "GET" && sessionMatch) {
+    const session = getReviewSession(repoRoot, decodeURIComponent(sessionMatch[1]));
+    sendJson(response, 200, { session: enrichSession(repoRoot, session) });
+    return;
+  }
+
+  if (request.method === "DELETE" && sessionMatch) {
+    const session = deleteReviewSession(repoRoot, decodeURIComponent(sessionMatch[1]));
+    sendJson(response, 200, { deleted: true, session: enrichSession(repoRoot, session) });
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/sessions") {
+    const body = await readBody(request);
+    assertRequestedReviewMode(body.reviewTarget ?? body);
+    const session = createReviewSession(repoRoot, body);
+    sendJson(response, 201, { session: enrichSession(repoRoot, session) });
+    return;
+  }
+
   if (request.method === "GET" && url.pathname === "/api/files") {
-    sendJson(response, 200, { files: listRepoFiles(repoRoot, readReviewQuery(url)) });
+    sendJson(response, 200, { files: listRepoFiles(repoRoot, readReviewTarget(repoRoot, url)) });
     return;
   }
 
   if (request.method === "GET" && url.pathname === "/api/file") {
     const filePath = url.searchParams.get("path");
     if (!filePath) return sendJson(response, 400, { error: "Missing path." });
-    const review = readReviewQuery(url);
+    const review = readReviewTarget(repoRoot, url);
     const content = readTextFile(repoRoot, filePath, review);
     sendJson(response, 200, { filePath, content, review });
     return;
@@ -101,7 +136,7 @@ async function routeApi({ request, response, repoRoot, url }) {
   }
 
   if (request.method === "GET" && url.pathname === "/api/review-diff") {
-    const review = readReviewQuery(url);
+    const review = readReviewTarget(repoRoot, url);
     sendJson(response, 200, { files: getReviewDiff(repoRoot, review), review: normalizeReviewTarget(repoRoot, review) });
     return;
   }
@@ -114,9 +149,15 @@ async function routeApi({ request, response, repoRoot, url }) {
   if (request.method === "GET" && url.pathname === "/api/comments") {
     const status = url.searchParams.get("status") ?? undefined;
     const filePath = url.searchParams.get("file") ?? undefined;
-    const review = normalizeReviewTarget(repoRoot, readReviewQuery(url));
+    const sessionId = url.searchParams.get("session") ?? undefined;
+    const review = normalizeReviewTarget(repoRoot, readReviewTarget(repoRoot, url));
     const reviewTarget = url.searchParams.get("scope") === "all" ? undefined : review;
-    sendJson(response, 200, { comments: listComments(repoRoot, { status, filePath, reviewTarget }), review });
+    sendJson(response, 200, { comments: listComments(repoRoot, { status, filePath, sessionId, reviewTarget }), review });
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/comments/migrate") {
+    sendJson(response, 200, migrateLegacyCommentsToSessions(repoRoot));
     return;
   }
 
@@ -128,6 +169,7 @@ async function routeApi({ request, response, repoRoot, url }) {
 
   if (request.method === "POST" && url.pathname === "/api/comments") {
     const body = await readBody(request);
+    if (body.sessionId) getReviewSession(repoRoot, body.sessionId);
     const comment = createComment(repoRoot, { ...body, author: "user" });
     sendJson(response, 201, { comment });
     return;
@@ -170,6 +212,45 @@ async function routeApi({ request, response, repoRoot, url }) {
   }
 
   sendJson(response, 404, { error: "Not found." });
+}
+
+function readReviewTarget(repoRoot, url) {
+  const sessionId = url.searchParams.get("session");
+  if (sessionId) return assertSupportedReviewTarget(getReviewSession(repoRoot, sessionId).reviewTarget);
+  return readReviewQuery(url);
+}
+
+function assertSupportedReviewTarget(reviewTarget) {
+  if (reviewTarget.mode === "range") {
+    const error = new Error("Commit range reviews are no longer supported.");
+    error.statusCode = 400;
+    throw error;
+  }
+  return reviewTarget;
+}
+
+function assertRequestedReviewMode(input = {}) {
+  if (input.mode && !["working", "base", "commit"].includes(input.mode)) {
+    const error = new Error(`Unsupported review mode: ${input.mode}`);
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+function enrichSession(repoRoot, session) {
+  const comments = listComments(repoRoot, { sessionId: session.id });
+  const baseCommitSummary = session.reviewTarget.mode === "base"
+    ? getCommitSummary(repoRoot, session.reviewTarget.baseCommit)
+    : null;
+  return {
+    ...session,
+    baseCommitSummary,
+    comments: {
+      total: comments.length,
+      open: comments.filter((comment) => comment.status === "open").length,
+      resolved: comments.filter((comment) => comment.status === "resolved").length,
+    },
+  };
 }
 
 function resolveExistingRepoRoot(input) {
@@ -228,11 +309,14 @@ async function readBody(request) {
 
 function readReviewQuery(url) {
   const mode = url.searchParams.get("mode") ?? "working";
+  if (!["working", "base", "commit"].includes(mode)) {
+    const error = new Error(`Unsupported review mode: ${mode}`);
+    error.statusCode = 400;
+    throw error;
+  }
   return {
     mode,
     base: url.searchParams.get("base") ?? undefined,
     commit: url.searchParams.get("commit") ?? undefined,
-    start: url.searchParams.get("start") ?? undefined,
-    end: url.searchParams.get("end") ?? undefined,
   };
 }

@@ -25,6 +25,42 @@
           </div>
           <p id="repoFormError" class="repo-form-error" hidden></p>
         </form>
+        <section id="repoSummary" class="repo-summary" hidden>
+          <div>
+            <span class="repo-input-label">Repository</span>
+            <div id="repoSummaryPath" class="repo-summary-path"></div>
+          </div>
+          <button id="changeRepoButton" type="button">Change repository</button>
+        </section>
+        <section id="sessionPicker" class="session-picker" hidden>
+          <div class="session-picker-header">
+            <h2>Review sessions</h2>
+            <button id="newSessionButton" class="primary" type="button">New review</button>
+          </div>
+          <div id="newSessionControls" class="new-session-controls" hidden>
+            <label class="control">
+              <span>Review</span>
+              <select id="newSessionMode">
+                <option value="working">Working tree</option>
+                <option value="base">Against base</option>
+                <option value="commit">Commit</option>
+              </select>
+            </label>
+            <label class="control" id="newSessionBaseControl" hidden>
+              <span>Base</span>
+              <input id="newSessionBaseRef" type="search" placeholder="origin/main" autocomplete="off" />
+            </label>
+            <label class="control" id="newSessionCommitControl" hidden>
+              <span>Commit</span>
+              <select id="newSessionCommitRef"></select>
+            </label>
+            <div class="new-session-actions">
+              <button id="createSessionButton" class="primary" type="button">Create review</button>
+              <button id="cancelNewSessionButton" type="button">Cancel</button>
+            </div>
+          </div>
+          <div id="sessionList" class="session-list"></div>
+        </section>
       </div>
     </section>
 
@@ -44,7 +80,6 @@
               <option value="working">Working tree</option>
               <option value="base">Against base</option>
               <option value="commit">Commit</option>
-              <option value="range">Commit range</option>
             </select>
           </label>
           <label class="control branch-control" id="baseControl">
@@ -56,12 +91,8 @@
             <span>Commit</span>
             <select id="commitRef"></select>
           </label>
-          <label class="control" id="rangeControl">
-            <span>Start commit</span>
-            <select id="rangeStartRef"></select>
-            <small id="rangeEndLabel" class="control-hint"></small>
-          </label>
           <button id="refreshButton" type="button">Refresh</button>
+          <button id="sessionsButton" type="button">Sessions</button>
           <div class="comment-jump-controls" aria-label="Comment navigation">
             <button id="prevCommentButton" type="button" title="Previous comment">Prev comment</button>
             <button id="nextCommentButton" type="button" title="Next comment">Next comment</button>
