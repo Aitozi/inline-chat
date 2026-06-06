@@ -744,7 +744,7 @@ function renderTreeNode(node, depth) {
       title: node.path,
       "data-file-path": node.path,
     },
-    el("span", { className: `file-kind ${fileKind(node.path)}` }, fileKindLabel(node.path)),
+    fileIcon(node.path),
     el("span", { className: "tree-name" }, fileSearchLabel(node.name)),
     count ? el("strong", { className: "comment-count" }, String(count)) : "",
   );
@@ -1544,12 +1544,15 @@ function cssEscape(value) {
   return value.replaceAll(/([!"#$%&'()*+,./:;<=>?@[\\\]^`{|}~])/g, "\\$1");
 }
 
-function fileKind(filePath) {
-  return fileKindInfo(filePath).kind;
-}
-
-function fileKindLabel(filePath) {
-  return fileKindInfo(filePath).label;
+function fileIcon(filePath) {
+  const info = fileKindInfo(filePath);
+  const node = el("span", {
+    className: `file-kind ${info.kind} ${info.icon ? "file-symbol" : "file-label"}`,
+    title: info.title ?? info.label,
+  });
+  if (info.icon) node.append(fileSvgIcon(info.icon));
+  else node.append(info.label);
+  return node;
 }
 
 function fileKindInfo(filePath) {
@@ -1559,17 +1562,18 @@ function fileKindInfo(filePath) {
   if (["makefile", "cmakelists.txt"].includes(name)) return { kind: "kind-build", label: "MK" };
   if (["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"].includes(name)) return { kind: "kind-build", label: "BLD" };
   if (["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"].includes(name)) return { kind: "kind-package", label: "PKG" };
-  if (["pyproject.toml", "poetry.lock", "requirements.txt", "pipfile", "pipfile.lock"].includes(name)) return { kind: "kind-python", label: "PY" };
-  if ([".gitignore", ".gitattributes", ".gitmodules", ".gitkeep"].includes(name)) return { kind: "kind-git", label: "GIT" };
-  if ([".env", ".env.local", ".editorconfig"].includes(name)) return { kind: "kind-config", label: "CFG" };
+  if (["pyproject.toml", "poetry.lock"].includes(name)) return { kind: "kind-config", label: "Config", icon: "file" };
+  if (["requirements.txt", "pipfile", "pipfile.lock"].includes(name)) return { kind: "kind-python", label: "PY" };
+  if ([".gitignore", ".gitattributes", ".gitmodules", ".gitkeep"].includes(name)) return { kind: "kind-git", label: "Git", icon: "git" };
+  if ([".env", ".env.local", ".editorconfig"].includes(name)) return { kind: "kind-config", label: "Config", icon: "file" };
   if (["license", "license.md", "license.txt", "notice", "notice.txt"].includes(name)) return { kind: "kind-doc", label: "LIC" };
-  if (["readme", "readme.md", "readme.txt"].includes(name)) return { kind: "kind-md", label: "M" };
+  if (["readme", "readme.md", "readme.txt"].includes(name)) return { kind: "kind-md", label: "M↓" };
 
   if (["js", "mjs", "cjs", "jsx"].includes(extension)) return { kind: "kind-js", label: "JS" };
   if (["ts", "tsx", "mts", "cts"].includes(extension)) return { kind: "kind-ts", label: "TS" };
-  if (extension === "java") return { kind: "kind-java", label: "JAVA" };
-  if (["scala", "sc"].includes(extension)) return { kind: "kind-scala", label: "SC" };
-  if (extension === "py") return { kind: "kind-python", label: "PY" };
+  if (extension === "java") return { kind: "kind-java", label: "Java", icon: "java" };
+  if (["scala", "sc"].includes(extension)) return { kind: "kind-scala", label: "Scala", icon: "scala" };
+  if (extension === "py") return { kind: "kind-python", label: "Python", icon: "python" };
   if (extension === "go") return { kind: "kind-go", label: "GO" };
   if (extension === "rs") return { kind: "kind-rust", label: "RS" };
   if (["c", "h"].includes(extension)) return { kind: "kind-c", label: "C" };
@@ -1580,20 +1584,76 @@ function fileKindInfo(filePath) {
   if (extension === "html" || extension === "htm") return { kind: "kind-html", label: "HTML" };
   if (extension === "css") return { kind: "kind-css", label: "CSS" };
   if (["scss", "sass", "less"].includes(extension)) return { kind: "kind-css", label: "CSS" };
-  if (extension === "md" || extension === "markdown") return { kind: "kind-md", label: "M" };
+  if (extension === "md" || extension === "markdown") return { kind: "kind-md", label: "M↓" };
   if (extension === "json" || extension === "jsonl") return { kind: "kind-json", label: "JSON" };
-  if (["yaml", "yml", "toml", "ini", "conf", "cfg", "properties", "env"].includes(extension)) return { kind: "kind-config", label: "CFG" };
+  if (["yaml", "yml", "toml", "ini", "conf", "cfg", "properties", "env"].includes(extension)) return { kind: "kind-config", label: "Config", icon: "file" };
   if (["xml", "xsd", "xsl"].includes(extension)) return { kind: "kind-xml", label: "XML" };
   if (["csv", "tsv", "parquet", "avro", "orc"].includes(extension)) return { kind: "kind-data", label: "DATA" };
   if (["txt", "log", "out", "err"].includes(extension)) return { kind: "kind-text", label: "TXT" };
-  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp"].includes(extension)) return { kind: "kind-image", label: "IMG" };
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp"].includes(extension)) return { kind: "kind-image", label: "Image", icon: "image" };
   if (extension === "pdf") return { kind: "kind-pdf", label: "PDF" };
   if (["doc", "docx", "rtf"].includes(extension)) return { kind: "kind-doc", label: "DOC" };
   if (["xls", "xlsx"].includes(extension)) return { kind: "kind-sheet", label: "XLS" };
   if (["ppt", "pptx"].includes(extension)) return { kind: "kind-slide", label: "PPT" };
   if (["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar"].includes(extension)) return { kind: "kind-archive", label: "ZIP" };
-  if (["jar", "war", "class"].includes(extension)) return { kind: "kind-java", label: "JAVA" };
-  return { kind: "kind-file", label: "FILE" };
+  if (["jar", "war", "class"].includes(extension)) return { kind: "kind-java", label: "Java", icon: "java" };
+  return { kind: "kind-file", label: "File", icon: "file" };
+}
+
+function fileSvgIcon(name) {
+  if (name === "git") {
+    return svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, [
+      svg("path", { d: "M12 2 22 12 12 22 2 12 12 2Z", class: "file-icon-fill" }),
+      svg("path", {
+        d: "M9 7v6a3 3 0 0 0 3 3h3M9 7a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm0-6a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z",
+        class: "file-icon-stroke",
+      }),
+    ]);
+  }
+  if (name === "python") {
+    return svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, [
+      svg("path", { d: "M11.6 3h3.1c2 0 3.3 1.2 3.3 3.2V10h-6.1c-2 0-3.5 1.4-3.5 3.3v1.1H6.1C4.2 14.4 3 13.2 3 11.3V9.6c0-1.9 1.2-3.1 3.1-3.1h5.5V5.2H8.4V3.9c.9-.6 1.9-.9 3.2-.9Z", class: "file-icon-fill primary" }),
+      svg("path", { d: "M12.4 21H9.3C7.3 21 6 19.8 6 17.8V14h6.1c2 0 3.5-1.4 3.5-3.3V9.6h2.3c1.9 0 3.1 1.2 3.1 3.1v1.7c0 1.9-1.2 3.1-3.1 3.1h-5.5v1.3h3.2v1.3c-.9.6-1.9.9-3.2.9Z", class: "file-icon-fill secondary" }),
+      svg("circle", { cx: "14.8", cy: "5.6", r: "0.8", class: "file-icon-dot light" }),
+      svg("circle", { cx: "9.2", cy: "18.4", r: "0.8", class: "file-icon-dot dark" }),
+    ]);
+  }
+  if (name === "java") {
+    return svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, [
+      svg("path", { d: "M8 14.2h7.6v1.4c0 2.2-1.8 4-4 4h-.9c-2.2 0-4-1.8-4-4v-1.4H8Z", class: "file-icon-fill cup" }),
+      svg("path", { d: "M15.4 15h1.3c1 0 1.8.7 1.8 1.6s-.8 1.7-1.8 1.7h-1.3", class: "file-icon-stroke cup-stroke" }),
+      svg("path", { d: "M7 20.6h9.2", class: "file-icon-stroke saucer" }),
+      svg("path", { d: "M10.3 12.3c-1.4-1.1 1.6-1.5.4-2.9M12.7 12.2c-1.3-1 1.8-1.7.5-3.1M9.8 7.5c2.8.8 5.4.4 6.5-.5", class: "file-icon-stroke steam" }),
+    ]);
+  }
+  if (name === "scala") {
+    return svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, [
+      svg("path", { d: "M6 5.2c3.5 1.4 7.5 1.4 12 0v3.2c-4.5 1.4-8.5 1.4-12 0V5.2Z", class: "file-icon-fill top" }),
+      svg("path", { d: "M6 10.4c3.5 1.4 7.5 1.4 12 0v3.2c-4.5 1.4-8.5 1.4-12 0v-3.2Z", class: "file-icon-fill middle" }),
+      svg("path", { d: "M6 15.6c3.5 1.4 7.5 1.4 12 0v3.2c-4.5 1.4-8.5 1.4-12 0v-3.2Z", class: "file-icon-fill bottom" }),
+    ]);
+  }
+  if (name === "image") {
+    return svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, [
+      svg("path", { d: "M5 4h14v16H5V4Z", class: "file-icon-fill muted" }),
+      svg("path", { d: "m7 17 3.4-4 2.4 2.6 2.1-2.2L18 17H7Z", class: "file-icon-fill accent" }),
+      svg("circle", { cx: "15.5", cy: "8", r: "1.5", class: "file-icon-dot accent" }),
+    ]);
+  }
+  return svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, [
+    svg("path", { d: "M6 3h8l4 4v14H6V3Z", class: "file-icon-fill muted" }),
+    svg("path", { d: "M14 3v5h5", class: "file-icon-fold" }),
+  ]);
+}
+
+function svg(tagName, props = {}, children = []) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tagName);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined) continue;
+    node.setAttribute(key, value);
+  }
+  for (const child of children) node.append(child);
+  return node;
 }
 
 function highlightLine(line, filePath) {
