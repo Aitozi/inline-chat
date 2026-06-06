@@ -64,8 +64,8 @@ In `agent-fix` mode:
 2. Modify only the code needed to satisfy the comment.
 3. Run focused validation when available.
 4. Reply with what changed and what validation ran.
-5. Resolve the comment only after the requested fix is complete, or when the
-   user explicitly asks to resolve.
+5. Do not resolve the comment by default. Leave it open for the user to confirm
+   and resolve manually, unless the user explicitly asks the agent to resolve it.
 
 If a comment is ambiguous, reply with the concrete blocker instead of guessing.
 

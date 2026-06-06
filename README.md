@@ -80,7 +80,7 @@ The effective behavior is:
   before changing code.
 - `Agent-directed code changes` + `Question`: reply only.
 - `Agent-directed code changes` + `Task`: modify code, validate, reply, and
-  resolve when complete if that is the active convention.
+  leave the comment open for the user to confirm and resolve.
 
 ## Review modes
 
@@ -110,5 +110,5 @@ The draft skill for agent/comment interaction is stored at
 - distinguish human-review questions from agent-fix tasks;
 - reply in the original comment thread;
 - avoid editing another person's reviewed code unless explicitly authorized;
-- modify code, validate, reply, and optionally resolve comments in
-  agent-directed review mode.
+- modify code, validate, and reply in agent-directed review mode while leaving
+  comments open for user confirmation.
