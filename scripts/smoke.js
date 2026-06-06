@@ -105,9 +105,35 @@ const otherTargetComment = createComment(dir, {
   reviewTarget: { mode: "base", base: "missing-branch" },
   body: "Different review target.",
 });
-assert.equal(listComments(dir, { reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }) }).length, 1);
+const legacyTargetComment = createComment(dir, {
+  filePath: "sample.js",
+  startLine: 1,
+  reviewTarget: { mode: "base", base: defaultBranch },
+  body: "Legacy review target.",
+});
+const commentsFile = path.join(dir, ".git", "inline-chat", "comments.jsonl");
+fs.writeFileSync(
+  commentsFile,
+  fs.readFileSync(commentsFile, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const event = JSON.parse(line);
+      if (event.type === "comment_created" && event.comment.id === legacyTargetComment.id) {
+        event.comment.reviewTarget = { mode: "base", base: defaultBranch };
+      }
+      return JSON.stringify(event);
+    })
+    .join("\n") + "\n",
+  "utf8",
+);
+assert.deepEqual(
+  new Set(listComments(dir, { reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }) }).map((item) => item.id)),
+  new Set([comment.id, legacyTargetComment.id]),
+);
 assert.equal(listComments(dir, { reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: "missing-branch" }) })[0].id, otherTargetComment.id);
 changeStatus(dir, otherTargetComment.id, "resolved");
+changeStatus(dir, legacyTargetComment.id, "resolved");
 assert.equal(fs.existsSync(path.join(dir, ".git", "inline-chat", "comments.jsonl")), true);
 assert.equal(fs.existsSync(path.join(dir, ".inline-review")), false);
 const watchOutput = execFileSync(process.execPath, [
@@ -138,7 +164,7 @@ assert.deepEqual(JSON.parse(afterReplyWatchOutput), []);
 changeStatus(dir, comment.id, "resolved");
 
 const comments = listComments(dir);
-assert.equal(comments.length, 2);
+assert.equal(comments.length, 3);
 const resolvedComment = comments.find((item) => item.id === comment.id);
 assert.equal(resolvedComment.status, "resolved");
 assert.equal(resolvedComment.thread.length, 2);
@@ -151,9 +177,10 @@ execFileSync("git", ["commit", "-m", "Update sample"], {
   stdio: "ignore",
 });
 const changedTargetComments = listComments(dir, { reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }) });
-assert.equal(changedTargetComments.length, 1);
-assert.equal(changedTargetComments[0].id, comment.id);
-assert.equal(changedTargetComments[0].targetChanged, true);
+const changedTargetComment = changedTargetComments.find((item) => item.id === comment.id);
+const legacyChangedTargetComment = changedTargetComments.find((item) => item.id === legacyTargetComment.id);
+assert.equal(changedTargetComment.targetChanged, true);
+assert.equal(legacyChangedTargetComment.targetChanged, false);
 
 const server = await startServer({ repoRoot: dir, port: 0 });
 const address = server.address();
@@ -176,10 +203,10 @@ const otherDiffPayload = await otherDiffResponse.json();
 assert.deepEqual(otherDiffPayload.files.map((file) => file.path), ["other.js"]);
 const commentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const commentsPayload = await commentsResponse.json();
-assert.deepEqual(commentsPayload.comments.map((item) => item.id), [comment.id]);
+assert.deepEqual(new Set(commentsPayload.comments.map((item) => item.id)), new Set([comment.id, legacyTargetComment.id]));
 const allCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}&scope=all`);
 const allCommentsPayload = await allCommentsResponse.json();
-assert.deepEqual(new Set(allCommentsPayload.comments.map((item) => item.id)), new Set([comment.id, otherTargetComment.id]));
+assert.deepEqual(new Set(allCommentsPayload.comments.map((item) => item.id)), new Set([comment.id, otherTargetComment.id, legacyTargetComment.id]));
 await new Promise((resolve) => server.close(resolve));
 
 console.log("smoke ok");

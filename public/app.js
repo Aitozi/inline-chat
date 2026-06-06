@@ -209,10 +209,15 @@ function setStatusFilter(status) {
 }
 
 function renderRepo() {
-  const branch = state.repo.branch ? ` ${state.repo.branch}` : "";
-  const head = state.repo.head ? ` @ ${state.repo.head}` : "";
+  const branch = state.repo.branch ?? "unknown";
+  const head = state.repo.head ? `@ ${state.repo.head}` : "";
   const totals = diffTotals();
-  elements.repoMeta.textContent = `${state.repo.repoRoot}${branch}${head} · +${totals.additions} -${totals.deletions}`;
+  elements.repoMeta.replaceChildren(
+    el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
+    el("span", { className: "branch-badge", title: `Current branch: ${branch}` }, branch),
+    head ? el("span", { className: "repo-head" }, head) : undefined,
+    el("span", { className: "repo-stats" }, `+${totals.additions} -${totals.deletions}`),
+  );
 }
 
 function diffTotals() {
@@ -585,7 +590,7 @@ function renderDiffLine(file, line) {
   if (comments.length > 0) {
     const inlineContainer = el("div", { className: "line-comments" });
     for (const comment of comments) {
-      inlineContainer.append(renderCommentCard(comment, { compact: true }));
+      inlineContainer.append(renderCommentCard(comment));
     }
     row.append(inlineContainer);
   }

@@ -92,9 +92,11 @@ function reviewTargetMatch(commentTarget, filterTarget) {
     return { matches: false, targetChanged: false };
   }
   if (filterTarget.mode === "base") {
+    const matches = commentTarget.base === filterTarget.base;
+    const hasStableTarget = Boolean(commentTarget.reviewKey || commentTarget.baseCommit || commentTarget.headCommit);
     return {
-      matches: commentTarget.base === filterTarget.base,
-      targetChanged: commentTarget.base === filterTarget.base,
+      matches,
+      targetChanged: matches && hasStableTarget,
     };
   }
   if (filterTarget.mode === "commit") {
