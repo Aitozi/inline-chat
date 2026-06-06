@@ -1,10 +1,15 @@
-const repoParam = new URLSearchParams(window.location.search).get("repo") ?? "";
+const pageParams = new URLSearchParams(window.location.search);
+const repoParam = pageParams.get("repo") ?? "";
+const sessionParam = pageParams.get("session") ?? "";
 const storagePrefix = `inline-chat.${repoParam || "default"}.review`;
 const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
 
 const state = {
   repoParam,
+  sessionParam,
   repo: null,
+  currentSession: null,
+  sessions: [],
   refs: { branches: [], commits: [] },
   diffFiles: [],
   activeFile: null,
@@ -18,7 +23,6 @@ const state = {
     mode: localStorage.getItem(`${storagePrefix}.mode`) ?? "working",
     base: localStorage.getItem(`${storagePrefix}.base`) ?? "",
     commit: localStorage.getItem(`${storagePrefix}.commit`) ?? "",
-    rangeStart: localStorage.getItem(`${storagePrefix}.rangeStart`) ?? "",
   },
   collapsedFolders: new Set(),
   collapsedDiffFiles: new Set(),
@@ -39,8 +43,23 @@ const elements = {
   repoForm: document.querySelector("#repoForm"),
   repoInput: document.querySelector("#repoInput"),
   repoFormError: document.querySelector("#repoFormError"),
+  repoSummary: document.querySelector("#repoSummary"),
+  repoSummaryPath: document.querySelector("#repoSummaryPath"),
+  changeRepoButton: document.querySelector("#changeRepoButton"),
+  sessionPicker: document.querySelector("#sessionPicker"),
+  sessionList: document.querySelector("#sessionList"),
+  newSessionButton: document.querySelector("#newSessionButton"),
+  newSessionControls: document.querySelector("#newSessionControls"),
+  createSessionButton: document.querySelector("#createSessionButton"),
+  cancelNewSessionButton: document.querySelector("#cancelNewSessionButton"),
+  newSessionMode: document.querySelector("#newSessionMode"),
+  newSessionBaseRef: document.querySelector("#newSessionBaseRef"),
+  newSessionBaseControl: document.querySelector("#newSessionBaseControl"),
+  newSessionCommitRef: document.querySelector("#newSessionCommitRef"),
+  newSessionCommitControl: document.querySelector("#newSessionCommitControl"),
   repoMeta: document.querySelector("#repoMeta"),
   refreshButton: document.querySelector("#refreshButton"),
+  sessionsButton: document.querySelector("#sessionsButton"),
   prevCommentButton: document.querySelector("#prevCommentButton"),
   nextCommentButton: document.querySelector("#nextCommentButton"),
   openOnlyButton: document.querySelector("#openOnlyButton"),
@@ -51,9 +70,6 @@ const elements = {
   commitRef: document.querySelector("#commitRef"),
   baseControl: document.querySelector("#baseControl"),
   commitControl: document.querySelector("#commitControl"),
-  rangeControl: document.querySelector("#rangeControl"),
-  rangeStartRef: document.querySelector("#rangeStartRef"),
-  rangeEndLabel: document.querySelector("#rangeEndLabel"),
   fileCount: document.querySelector("#fileCount"),
   fileSearch: document.querySelector("#fileSearch"),
   fileSearchMeta: document.querySelector("#fileSearchMeta"),
@@ -70,6 +86,8 @@ const elements = {
 
 if (!state.repoParam) {
   showRepoLauncher();
+} else if (!state.sessionParam) {
+  await showSessionPicker();
 } else {
   await startReview();
 }
@@ -77,13 +95,36 @@ if (!state.repoParam) {
 function showRepoLauncher() {
   elements.appShell.hidden = true;
   elements.repoLauncher.hidden = false;
+  elements.repoForm.hidden = false;
+  elements.repoSummary.hidden = true;
+  elements.sessionPicker.hidden = true;
   elements.repoInput.value = localStorage.getItem("inline-chat.lastRepo") ?? "";
   elements.repoInput.focus();
+}
+
+async function showSessionPicker() {
+  elements.appShell.hidden = true;
+  elements.repoLauncher.hidden = false;
+  elements.repoForm.hidden = true;
+  elements.repoSummary.hidden = false;
+  elements.sessionPicker.hidden = false;
+  elements.repoInput.value = state.repoParam;
+  elements.repoSummaryPath.textContent = state.repoParam;
+  elements.repoSummaryPath.title = state.repoParam;
+  localStorage.setItem("inline-chat.lastRepo", state.repoParam);
+  setNewSessionControlsExpanded(false);
+  renderNewSessionControls();
+  await loadSessions();
 }
 
 async function startReview() {
   elements.repoLauncher.hidden = true;
   elements.appShell.hidden = false;
+  if (state.sessionParam) {
+    const payload = await getJson(`/api/sessions/${encodeURIComponent(state.sessionParam)}`);
+    state.currentSession = payload.session;
+    state.review = reviewStateFromTarget(payload.session.reviewTarget);
+  }
   await refresh();
 }
 
@@ -104,6 +145,154 @@ elements.repoForm.addEventListener("submit", async (event) => {
   } catch (error) {
     showRepoError(error.message);
   }
+});
+
+async function loadSessions() {
+  elements.sessionList.replaceChildren(el("div", { className: "muted" }, "Loading sessions..."));
+  try {
+    const [repo, refs, payload] = await Promise.all([
+      getJson("/api/repo"),
+      getJson("/api/review-refs"),
+      getJson("/api/sessions"),
+    ]);
+    state.repo = repo;
+    state.refs = refs;
+    state.sessions = payload.sessions;
+    ensureReviewDefaults();
+    renderNewSessionControls();
+    renderSessionPicker();
+  } catch (error) {
+    elements.sessionList.replaceChildren(el("div", { className: "repo-form-error" }, error.message));
+  }
+}
+
+function renderSessionPicker() {
+  elements.sessionList.replaceChildren();
+  if (state.sessions.length === 0) {
+    elements.sessionList.append(el("div", { className: "session-empty" }, "No review sessions yet."));
+    return;
+  }
+  for (const session of state.sessions) {
+    elements.sessionList.append(renderSessionCard(session));
+  }
+}
+
+function renderNewSessionControls() {
+  const mode = elements.newSessionMode.value || state.review.mode;
+  elements.newSessionMode.value = mode;
+  elements.newSessionBaseControl.hidden = mode !== "base";
+  elements.newSessionCommitControl.hidden = mode !== "commit";
+  elements.newSessionBaseRef.value = elements.newSessionBaseRef.value || state.review.base;
+  const commits = state.refs.commits ?? [];
+  const commitOptions = commits.map((commit) => el(
+    "option",
+    { value: commit.sha },
+    `${commit.shortSha} ${commit.subject}`,
+  ));
+  elements.newSessionCommitRef.replaceChildren(...commitOptions.map((option) => option.cloneNode(true)));
+  elements.newSessionCommitRef.value = elements.newSessionCommitRef.value || state.review.commit;
+}
+
+function setNewSessionControlsExpanded(expanded) {
+  elements.newSessionControls.hidden = !expanded;
+  elements.newSessionButton.hidden = expanded;
+  if (expanded) renderNewSessionControls();
+}
+
+function newSessionReviewTarget() {
+  const mode = elements.newSessionMode.value;
+  if (mode === "base") {
+    return { mode, base: elements.newSessionBaseRef.value.trim() };
+  }
+  if (mode === "commit") {
+    return { mode, commit: elements.newSessionCommitRef.value };
+  }
+  return { mode: "working" };
+}
+
+function renderSessionCard(session) {
+  const target = session.reviewTarget;
+  const card = el("article", { className: "session-card" });
+  const continueButton = el("button", { type: "button", className: "primary" }, "Continue");
+  continueButton.addEventListener("click", () => openSession(session.id));
+  const deleteButton = el("button", { type: "button", className: "danger ghost" }, "Delete");
+  deleteButton.addEventListener("click", () => deleteSession(session));
+  const details = [
+    el("h3", {}, session.title),
+    el("p", { className: "session-meta" }, `${formatReviewTarget(target)} · ${formatDate(session.updatedAt)}`),
+  ];
+  const baseCommitLine = formatBaseCommitSummary(session);
+  if (baseCommitLine) details.push(el("p", { className: "session-meta" }, baseCommitLine));
+  details.push(el("p", { className: "session-counts" }, `${session.comments?.open ?? 0} open / ${session.comments?.total ?? 0} total comments`));
+  card.append(
+    el("div", { className: "session-card-main" }, ...details),
+    el("div", { className: "session-card-actions" }, continueButton, deleteButton),
+  );
+  return card;
+}
+
+async function deleteSession(session) {
+  const confirmed = window.confirm(`Delete review session "${session.title}" from history?`);
+  if (!confirmed) return;
+  await deleteJson(`/api/sessions/${encodeURIComponent(session.id)}`);
+  state.sessions = state.sessions.filter((item) => item.id !== session.id);
+  renderSessionPicker();
+}
+
+function openSession(sessionId) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("repo", state.repoParam);
+  url.searchParams.set("session", sessionId);
+  window.location.href = url.toString();
+}
+
+function reviewStateFromTarget(target) {
+  return {
+    mode: target.mode ?? "working",
+    base: target.base ?? "",
+    commit: target.commitSha ?? target.commit ?? "",
+  };
+}
+
+function formatReviewTarget(target) {
+  if (target.mode === "base") {
+    const baseCommit = target.baseCommit ? ` (base ${shortSha(target.baseCommit)})` : "";
+    return `Against ${target.base || "base"}${baseCommit}`;
+  }
+  if (target.mode === "commit") return `Commit ${shortSha(target.commitSha || target.commit)}`;
+  return `Working tree on ${target.branch || "HEAD"}`;
+}
+
+function formatBaseCommitSummary(session) {
+  if (session.reviewTarget?.mode !== "base" || !session.baseCommitSummary?.subject) return "";
+  return `Base commit: ${session.baseCommitSummary.shortSha} ${session.baseCommitSummary.subject}`;
+}
+
+function shortSha(value) {
+  return value ? String(value).slice(0, 8) : "unknown";
+}
+
+elements.newSessionButton.addEventListener("click", async () => {
+  setNewSessionControlsExpanded(true);
+});
+elements.cancelNewSessionButton.addEventListener("click", () => {
+  setNewSessionControlsExpanded(false);
+});
+elements.newSessionMode.addEventListener("change", renderNewSessionControls);
+elements.createSessionButton.addEventListener("click", async () => {
+  const payload = await postJson("/api/sessions", { reviewTarget: newSessionReviewTarget() });
+  openSession(payload.session.id);
+});
+elements.sessionsButton.addEventListener("click", () => {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("session");
+  window.location.href = url.toString();
+});
+elements.changeRepoButton.addEventListener("click", () => {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("repo");
+  url.searchParams.delete("session");
+  window.location.href = url.toString();
 });
 
 function showRepoError(message) {
@@ -140,11 +329,6 @@ elements.commitRef.addEventListener("change", () => {
   persistReview();
   refresh();
 });
-elements.rangeStartRef.addEventListener("change", () => {
-  state.review.rangeStart = elements.rangeStartRef.value;
-  persistReview();
-  refresh();
-});
 elements.fileSearch.addEventListener("input", () => {
   state.fileSearch = elements.fileSearch.value;
   renderFiles();
@@ -158,7 +342,7 @@ async function refresh(options = {}) {
   state.repo = repo;
   ensureReviewDefaults({ allowMissingBase: true });
 
-  const diff = await getJson(`/api/review-diff?${reviewParams()}`);
+  const diff = await getJson(`/api/review-diff?${reviewRequestParams()}`);
   state.diffFiles = diff.files;
   state.currentReviewTarget = diff.review;
   loadReviewedFiles();
@@ -208,17 +392,18 @@ async function loadReviewRefs() {
 }
 
 function ensureReviewDefaults(options = {}) {
+  if (state.currentSession) {
+    state.review = reviewStateFromTarget(state.currentSession.reviewTarget);
+    return;
+  }
   if (!options.allowMissingBase && !state.refs.branches.includes(state.review.base)) {
     state.review.base = defaultBaseRef();
   }
   if (!state.refs.commits.some((commit) => commit.sha === state.review.commit)) {
     state.review.commit = state.refs.commits[0]?.sha ?? "";
   }
-  if (!["working", "base", "commit", "range"].includes(state.review.mode)) {
+  if (!["working", "base", "commit"].includes(state.review.mode)) {
     state.review.mode = "working";
-  }
-  if (!state.refs.commits.some((commit) => commit.sha === state.review.rangeStart)) {
-    state.review.rangeStart = state.refs.commits[1]?.sha ?? state.refs.commits[0]?.sha ?? "";
   }
   persistReview();
 }
@@ -241,22 +426,23 @@ function persistReview() {
   localStorage.setItem(`${storagePrefix}.mode`, state.review.mode);
   localStorage.setItem(`${storagePrefix}.base`, state.review.base);
   localStorage.setItem(`${storagePrefix}.commit`, state.review.commit);
-  localStorage.setItem(`${storagePrefix}.rangeStart`, state.review.rangeStart);
 }
 
 function reviewParams() {
   const params = new URLSearchParams({ mode: state.review.mode });
   if (state.review.mode === "base" && state.review.base) params.set("base", state.review.base);
   if (state.review.mode === "commit" && state.review.commit) params.set("commit", state.review.commit);
-  if (state.review.mode === "range" && state.review.rangeStart) {
-    params.set("start", state.review.rangeStart);
-    params.set("end", "HEAD");
-  }
+  return params.toString();
+}
+
+function reviewRequestParams() {
+  const params = new URLSearchParams(reviewParams());
+  if (state.sessionParam) params.set("session", state.sessionParam);
   return params.toString();
 }
 
 function commentParams(extra = {}) {
-  const params = new URLSearchParams(reviewParams());
+  const params = new URLSearchParams(reviewRequestParams());
   if (state.showStatus) params.set("status", state.showStatus);
   for (const [key, value] of Object.entries(extra)) {
     if (value !== undefined) params.set(key, value);
@@ -289,6 +475,7 @@ function renderRepo() {
   elements.repoMeta.replaceChildren(
     el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
     el("span", { className: "branch-badge", title: `Current branch: ${branch}` }, branch),
+    state.currentSession ? el("span", { className: "session-badge", title: `Session: ${state.currentSession.id}` }, state.currentSession.title) : undefined,
     head ? el("span", { className: "repo-head" }, head) : undefined,
     el("span", { className: "repo-stats" },
       el("span", { className: "stat-add" }, `+${totals.additions}`),
@@ -308,7 +495,6 @@ function renderReviewControls() {
   elements.reviewMode.value = state.review.mode;
   elements.baseControl.hidden = state.review.mode !== "base";
   elements.commitControl.hidden = state.review.mode !== "commit";
-  elements.rangeControl.hidden = state.review.mode !== "range";
   elements.baseRef.value = state.review.base;
   hideBaseResults();
   const commitOptions = state.refs.commits.map((commit) => el(
@@ -319,17 +505,14 @@ function renderReviewControls() {
   elements.commitRef.replaceChildren(
     ...commitOptions.map((option) => option.cloneNode(true)),
   );
-  elements.rangeStartRef.replaceChildren(
-    ...state.refs.commits.map((commit) => el(
-      "option",
-      { value: commit.sha },
-      `${commit.shortSha} ${commit.subject}`,
-    )),
-  );
   elements.commitRef.value = state.review.commit;
-  elements.rangeStartRef.value = state.review.rangeStart;
-  const headCommit = state.refs.commits[0];
-  elements.rangeEndLabel.textContent = headCommit ? `End: HEAD @ ${headCommit.shortSha}` : "End: HEAD";
+  setReviewControlsLocked(Boolean(state.currentSession));
+}
+
+function setReviewControlsLocked(locked) {
+  elements.reviewMode.disabled = locked;
+  elements.baseRef.disabled = locked;
+  elements.commitRef.disabled = locked;
 }
 
 function handleBaseKeydown(event) {
@@ -456,7 +639,6 @@ function filteredDiffFiles() {
 function emptyFilesMessage() {
   if (state.review.mode === "base") return "No changed files for this base.";
   if (state.review.mode === "commit") return "No files in this commit.";
-  if (state.review.mode === "range") return "No files in this commit range.";
   return "No working tree changes.";
 }
 
@@ -612,11 +794,6 @@ function reviewTitle() {
   if (state.review.mode === "commit") {
     const commit = state.refs.commits.find((item) => item.sha === state.review.commit);
     return commit ? `Commit ${commit.shortSha}` : "Commit";
-  }
-  if (state.review.mode === "range") {
-    const start = state.refs.commits.find((item) => item.sha === state.review.rangeStart);
-    const end = state.refs.commits[0];
-    return `Changes from ${start?.shortSha ?? "start"} to ${end ? `HEAD @ ${end.shortSha}` : "HEAD"}`;
   }
   return "Working tree changes";
 }
@@ -834,7 +1011,7 @@ async function expandFold(filePath, key) {
 async function loadFileText(filePath) {
   const key = fileContentCacheKey(filePath);
   if (state.fileTextCache.has(key)) return;
-  const params = new URLSearchParams(reviewParams());
+  const params = new URLSearchParams(reviewRequestParams());
   params.set("path", filePath);
   const payload = await getJson(`/api/file?${params}`);
   const lines = payload.content.replace(/\r\n/g, "\n").split("\n");
@@ -940,6 +1117,7 @@ function buildCommentPayload(file, line, body, intent) {
   const index = hunkLines.indexOf(line);
   return {
     filePath: file.path,
+    sessionId: state.sessionParam || null,
     side: "working",
     startLine: line.newLine,
     endLine: line.newLine,
@@ -1299,7 +1477,6 @@ function reviewTargetMatches(target) {
   if (target.mode !== state.review.mode) return false;
   if (target.mode === "base") return target.base === state.review.base;
   if (target.mode === "commit") return target.commit === state.review.commit;
-  if (target.mode === "range") return target.start === state.review.rangeStart;
   return true;
 }
 
@@ -1368,26 +1545,55 @@ function cssEscape(value) {
 }
 
 function fileKind(filePath) {
-  const extension = filePath.split(".").pop()?.toLowerCase();
-  if (extension === "js" || extension === "mjs" || extension === "ts" || extension === "tsx" || extension === "jsx") return "kind-js";
-  if (extension === "java") return "kind-java";
-  if (extension === "scala") return "kind-scala";
-  if (extension === "css") return "kind-css";
-  if (extension === "html") return "kind-html";
-  if (extension === "md") return "kind-md";
-  return "kind-file";
+  return fileKindInfo(filePath).kind;
 }
 
 function fileKindLabel(filePath) {
-  const extension = filePath.split(".").pop()?.toLowerCase();
-  if (extension === "js" || extension === "mjs") return "JS";
-  if (extension === "ts" || extension === "tsx") return "TS";
-  if (extension === "java") return "☕";
-  if (extension === "scala") return "≋";
-  if (extension === "css") return "CSS";
-  if (extension === "html") return "#";
-  if (extension === "md") return "M";
-  return "";
+  return fileKindInfo(filePath).label;
+}
+
+function fileKindInfo(filePath) {
+  const name = filePath.split("/").pop()?.toLowerCase() ?? "";
+  const extension = name.includes(".") ? name.split(".").pop() : "";
+  if (["dockerfile", "containerfile"].includes(name)) return { kind: "kind-docker", label: "DK" };
+  if (["makefile", "cmakelists.txt"].includes(name)) return { kind: "kind-build", label: "MK" };
+  if (["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"].includes(name)) return { kind: "kind-build", label: "BLD" };
+  if (["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb"].includes(name)) return { kind: "kind-package", label: "PKG" };
+  if (["pyproject.toml", "poetry.lock", "requirements.txt", "pipfile", "pipfile.lock"].includes(name)) return { kind: "kind-python", label: "PY" };
+  if ([".gitignore", ".gitattributes", ".gitmodules", ".gitkeep"].includes(name)) return { kind: "kind-git", label: "GIT" };
+  if ([".env", ".env.local", ".editorconfig"].includes(name)) return { kind: "kind-config", label: "CFG" };
+  if (["license", "license.md", "license.txt", "notice", "notice.txt"].includes(name)) return { kind: "kind-doc", label: "LIC" };
+  if (["readme", "readme.md", "readme.txt"].includes(name)) return { kind: "kind-md", label: "M" };
+
+  if (["js", "mjs", "cjs", "jsx"].includes(extension)) return { kind: "kind-js", label: "JS" };
+  if (["ts", "tsx", "mts", "cts"].includes(extension)) return { kind: "kind-ts", label: "TS" };
+  if (extension === "java") return { kind: "kind-java", label: "JAVA" };
+  if (["scala", "sc"].includes(extension)) return { kind: "kind-scala", label: "SC" };
+  if (extension === "py") return { kind: "kind-python", label: "PY" };
+  if (extension === "go") return { kind: "kind-go", label: "GO" };
+  if (extension === "rs") return { kind: "kind-rust", label: "RS" };
+  if (["c", "h"].includes(extension)) return { kind: "kind-c", label: "C" };
+  if (["cc", "cpp", "cxx", "hpp", "hh", "hxx"].includes(extension)) return { kind: "kind-cpp", label: "C++" };
+  if (["kt", "kts"].includes(extension)) return { kind: "kind-kotlin", label: "KT" };
+  if (["sh", "bash", "zsh", "fish"].includes(extension)) return { kind: "kind-shell", label: "SH" };
+  if (extension === "sql") return { kind: "kind-sql", label: "SQL" };
+  if (extension === "html" || extension === "htm") return { kind: "kind-html", label: "HTML" };
+  if (extension === "css") return { kind: "kind-css", label: "CSS" };
+  if (["scss", "sass", "less"].includes(extension)) return { kind: "kind-css", label: "CSS" };
+  if (extension === "md" || extension === "markdown") return { kind: "kind-md", label: "M" };
+  if (extension === "json" || extension === "jsonl") return { kind: "kind-json", label: "JSON" };
+  if (["yaml", "yml", "toml", "ini", "conf", "cfg", "properties", "env"].includes(extension)) return { kind: "kind-config", label: "CFG" };
+  if (["xml", "xsd", "xsl"].includes(extension)) return { kind: "kind-xml", label: "XML" };
+  if (["csv", "tsv", "parquet", "avro", "orc"].includes(extension)) return { kind: "kind-data", label: "DATA" };
+  if (["txt", "log", "out", "err"].includes(extension)) return { kind: "kind-text", label: "TXT" };
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp"].includes(extension)) return { kind: "kind-image", label: "IMG" };
+  if (extension === "pdf") return { kind: "kind-pdf", label: "PDF" };
+  if (["doc", "docx", "rtf"].includes(extension)) return { kind: "kind-doc", label: "DOC" };
+  if (["xls", "xlsx"].includes(extension)) return { kind: "kind-sheet", label: "XLS" };
+  if (["ppt", "pptx"].includes(extension)) return { kind: "kind-slide", label: "PPT" };
+  if (["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar"].includes(extension)) return { kind: "kind-archive", label: "ZIP" };
+  if (["jar", "war", "class"].includes(extension)) return { kind: "kind-java", label: "JAVA" };
+  return { kind: "kind-file", label: "FILE" };
 }
 
 function highlightLine(line, filePath) {

@@ -12,6 +12,7 @@ import {
   resolveRepoRoot,
   updateMessage,
 } from "../src/comments.js";
+import { migrateLegacyCommentsToSessions } from "../src/sessions.js";
 
 function printUsage() {
   console.log(`inline-chat
@@ -20,10 +21,11 @@ Usage:
   inline-chat serve [--port 48231] [--repo .]
   inline-chat url [--port 48231] [--repo .]
   inline-chat stop [--port 48231]
-  inline-chat comments list [--open] [--json] [--repo .]
-  inline-chat comments watch [--json] [--once] [--include-existing] [--interval 2] [--repo .]
+  inline-chat comments list [--open] [--json] [--session <id>] [--repo .]
+  inline-chat comments watch [--json] [--once] [--include-existing] [--interval 2] [--session <id>] [--repo .]
+  inline-chat comments migrate [--json] [--repo .]
   inline-chat comments show <id> [--json] [--repo .]
-  inline-chat comments create --file <path> --line <n> --body <text> [--intent question|task] [--repo .]
+  inline-chat comments create --file <path> --line <n> --body <text> [--intent question|task] [--session <id>] [--repo .]
   inline-chat comments reply <id> --body <text> [--repo .]
   inline-chat comments update <id> --body <text> [--message <message-id>] [--repo .]
   inline-chat comments resolve <id> [--repo .]
@@ -74,8 +76,8 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function pendingUserComments(repoRoot, seen) {
-  return listComments(repoRoot, { status: "open" }).filter((comment) => {
+function pendingUserComments(repoRoot, seen, filters = {}) {
+  return listComments(repoRoot, { status: "open", ...filters }).filter((comment) => {
     const latest = comment.thread.at(-1);
     if (!latest || latest.author === "codex") return false;
     const key = `${comment.id}:${latest.id}:${comment.status}`;
@@ -97,13 +99,14 @@ async function watchComments(repoRoot, args, asJson) {
     throw new Error(`Invalid interval: ${readFlag(args, "--interval", "2")}`);
   }
   const once = hasFlag(args, "--once");
+  const sessionId = readFlag(args, "--session");
   const seen = new Set();
   if (!hasFlag(args, "--include-existing")) {
-    markSeen(pendingUserComments(repoRoot, seen), seen);
+    markSeen(pendingUserComments(repoRoot, seen, { sessionId }), seen);
   }
 
   while (true) {
-    const pending = pendingUserComments(repoRoot, seen);
+    const pending = pendingUserComments(repoRoot, seen, { sessionId });
     if (pending.length > 0) {
       markSeen(pending, seen);
       output(pending, asJson);
@@ -224,6 +227,7 @@ async function main() {
   if (subcommand === "list") {
     const comments = listComments(repoRoot, {
       status: hasFlag(args, "--open") ? "open" : undefined,
+      sessionId: readFlag(args, "--session"),
     });
     output(comments, asJson);
     return;
@@ -231,6 +235,11 @@ async function main() {
 
   if (subcommand === "watch") {
     await watchComments(repoRoot, args, asJson);
+    return;
+  }
+
+  if (subcommand === "migrate") {
+    output(migrateLegacyCommentsToSessions(repoRoot), asJson);
     return;
   }
 
@@ -250,6 +259,7 @@ async function main() {
       startLine,
       endLine: Number(readFlag(args, "--end-line", String(startLine))),
       side: readFlag(args, "--side", "working"),
+      sessionId: readFlag(args, "--session"),
       intent: readFlag(args, "--intent", "question"),
       body,
       author: "user",

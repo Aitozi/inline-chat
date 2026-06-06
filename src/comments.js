@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 const REVIEW_DIR = "inline-chat";
 const EVENTS_FILE = "comments.jsonl";
 const LEGACY_REVIEW_DIR = ".inline-review";
+const SESSION_COMMENTS_DIR = "sessions";
 
 export function resolveRepoRoot(input = ".") {
   const cwd = path.resolve(input);
@@ -61,7 +62,7 @@ function getCurrentBranch(repoRoot) {
 }
 
 export function normalizeReviewTarget(repoRoot, input = {}) {
-  const mode = ["working", "base", "commit", "range"].includes(input.mode) ? input.mode : "working";
+  const mode = ["working", "base", "commit"].includes(input.mode) ? input.mode : "working";
   if (mode === "commit") {
     const commit = input.commit ?? "";
     const commitSha = input.commitSha ?? revParse(repoRoot, commit) ?? commit;
@@ -70,20 +71,6 @@ export function normalizeReviewTarget(repoRoot, input = {}) {
       commit,
       commitSha,
       reviewKey: `commit:${commitSha}`,
-    };
-  }
-  if (mode === "range") {
-    const start = input.start ?? "";
-    const end = input.end ?? "HEAD";
-    const startCommit = input.startCommit ?? revParse(repoRoot, start) ?? start;
-    const endCommit = input.endCommit ?? revParse(repoRoot, end) ?? end;
-    return {
-      mode,
-      start,
-      end,
-      startCommit,
-      endCommit,
-      reviewKey: `range:${startCommit ?? "unknown"}..${endCommit ?? "unknown"}`,
     };
   }
   if (mode === "base") {
@@ -131,15 +118,6 @@ function reviewTargetMatch(commentTarget, filterTarget) {
       targetChanged: false,
     };
   }
-  if (filterTarget.mode === "range") {
-    const matches = commentTarget.startCommit === filterTarget.startCommit
-      || commentTarget.start === filterTarget.start;
-    const hasStableTarget = Boolean(commentTarget.reviewKey || commentTarget.startCommit || commentTarget.endCommit);
-    return {
-      matches,
-      targetChanged: matches && hasStableTarget,
-    };
-  }
   if (!commentTarget.branch || !filterTarget.branch || commentTarget.branch === filterTarget.branch) {
     return { matches: true, targetChanged: Boolean(commentTarget.reviewKey) };
   }
@@ -163,11 +141,20 @@ export function storagePath(repoRoot) {
   return path.join(resolveGitDir(repoRoot), REVIEW_DIR, EVENTS_FILE);
 }
 
-function ensureStorage(repoRoot) {
-  const file = storagePath(repoRoot);
+export function commentsStoragePath(repoRoot, sessionId) {
+  if (!sessionId) return storagePath(repoRoot);
+  return path.join(resolveGitDir(repoRoot), REVIEW_DIR, SESSION_COMMENTS_DIR, encodeURIComponent(sessionId), EVENTS_FILE);
+}
+
+export function migrationMarkerPath(repoRoot) {
+  return path.join(resolveGitDir(repoRoot), REVIEW_DIR, `${EVENTS_FILE}.migrated`);
+}
+
+function ensureStorage(repoRoot, sessionId) {
+  const file = commentsStoragePath(repoRoot, sessionId);
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
-  migrateLegacyStorage(repoRoot, file);
+  if (!sessionId) migrateLegacyStorage(repoRoot, file);
   if (!fs.existsSync(file)) fs.writeFileSync(file, "", "utf8");
   return file;
 }
@@ -183,8 +170,8 @@ function migrateLegacyStorage(repoRoot, file) {
   fs.copyFileSync(legacyFile, file);
 }
 
-function appendEvent(repoRoot, event) {
-  const file = ensureStorage(repoRoot);
+function appendEvent(repoRoot, event, sessionId) {
+  const file = ensureStorage(repoRoot, sessionId);
   const fullEvent = {
     ...event,
     eventId: crypto.randomUUID(),
@@ -194,9 +181,70 @@ function appendEvent(repoRoot, event) {
   return fullEvent;
 }
 
-function readEvents(repoRoot) {
-  ensureStorage(repoRoot);
-  const file = storagePath(repoRoot);
+function readEvents(repoRoot, filters = {}) {
+  if (filters.sessionId) {
+    return readEventsFile(commentsStoragePath(repoRoot, filters.sessionId), { optional: true });
+  }
+  const files = listSessionCommentFiles(repoRoot);
+  const events = files.flatMap((file) => readEventsFile(file, { optional: true }));
+  return events.concat(readLegacyEvents(repoRoot));
+}
+
+function listSessionCommentFiles(repoRoot) {
+  const sessionsDir = path.join(resolveGitDir(repoRoot), REVIEW_DIR, SESSION_COMMENTS_DIR);
+  if (!fs.existsSync(sessionsDir)) return [];
+  return fs.readdirSync(sessionsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(sessionsDir, entry.name, EVENTS_FILE))
+    .filter((file) => fs.existsSync(file));
+}
+
+function readLegacyEvents(repoRoot) {
+  ensureStorage(repoRoot, null);
+  const events = readEventsFile(storagePath(repoRoot));
+  const marker = readMigrationMarker(repoRoot);
+  if (!marker?.migratedAt) return events;
+  return events.filter((event) => !event.createdAt || event.createdAt > marker.migratedAt);
+}
+
+function readMigrationMarker(repoRoot) {
+  const file = migrationMarkerPath(repoRoot);
+  if (!fs.existsSync(file)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+export function readLegacyCommentEvents(repoRoot) {
+  ensureStorage(repoRoot, null);
+  return readEventsFile(storagePath(repoRoot));
+}
+
+export function writeCommentEvents(repoRoot, sessionId, events) {
+  const file = ensureStorage(repoRoot, sessionId);
+  fs.appendFileSync(file, events.map((event) => `${JSON.stringify(event)}\n`).join(""), "utf8");
+  return file;
+}
+
+export function readCommentEvents(repoRoot, sessionId) {
+  return readEventsFile(commentsStoragePath(repoRoot, sessionId), { optional: true });
+}
+
+export function replaceCommentEvents(repoRoot, sessionId, events) {
+  const file = ensureStorage(repoRoot, sessionId);
+  fs.writeFileSync(file, events.map((event) => `${JSON.stringify(event)}\n`).join(""), "utf8");
+  return file;
+}
+
+export function deleteCommentEventsStorage(repoRoot, sessionId) {
+  if (!sessionId) throw new Error("Cannot delete legacy comment storage without a session id.");
+  fs.rmSync(path.dirname(commentsStoragePath(repoRoot, sessionId)), { recursive: true, force: true });
+}
+
+function readEventsFile(file, options = {}) {
+  if (options.optional && !fs.existsSync(file)) return [];
   if (!fs.existsSync(file)) return [];
   return fs
     .readFileSync(file, "utf8")
@@ -213,7 +261,7 @@ function readEvents(repoRoot) {
 
 export function listComments(repoRoot, filters = {}) {
   const comments = new Map();
-  for (const event of readEvents(repoRoot)) {
+  for (const event of readEvents(repoRoot, filters)) {
     if (event.type === "comment_created") {
       const comment = structuredClone(event.comment);
       comment.intent = normalizeCommentIntent(comment.intent);
@@ -244,6 +292,7 @@ export function listComments(repoRoot, filters = {}) {
   return [...comments.values()]
     .filter((comment) => !filters.status || comment.status === filters.status)
     .filter((comment) => !filters.filePath || comment.filePath === filters.filePath)
+    .filter((comment) => !filters.sessionId || comment.sessionId === filters.sessionId)
     .map((comment) => {
       const match = reviewTargetMatch(comment.reviewTarget, filters.reviewTarget);
       return match.matches ? { ...comment, targetChanged: match.targetChanged } : null;
@@ -275,6 +324,7 @@ export function createComment(repoRoot, input) {
     selectedText: input.selectedText ?? "",
     contextBefore: input.contextBefore ?? [],
     contextAfter: input.contextAfter ?? [],
+    sessionId: input.sessionId ?? null,
     reviewTarget: normalizeReviewTarget(repoRoot, input.reviewTarget ?? { mode: "working" }),
     intent: normalizeCommentIntent(input.intent),
     status: "open",
@@ -289,7 +339,7 @@ export function createComment(repoRoot, input) {
       },
     ],
   };
-  appendEvent(repoRoot, { type: "comment_created", comment });
+  appendEvent(repoRoot, { type: "comment_created", comment }, comment.sessionId);
   return comment;
 }
 
@@ -298,7 +348,7 @@ export function normalizeCommentIntent(intent) {
 }
 
 export function addReply(repoRoot, commentId, input) {
-  getComment(repoRoot, commentId);
+  const comment = getComment(repoRoot, commentId);
   appendEvent(repoRoot, {
     type: "reply_added",
     commentId,
@@ -308,7 +358,7 @@ export function addReply(repoRoot, commentId, input) {
       body: input.body,
       createdAt: new Date().toISOString(),
     },
-  });
+  }, comment.sessionId);
   return getComment(repoRoot, commentId);
 }
 
@@ -324,17 +374,17 @@ export function updateMessage(repoRoot, commentId, input) {
     commentId,
     messageId,
     body: input.body,
-  });
+  }, comment.sessionId);
   return getComment(repoRoot, commentId);
 }
 
 export function changeStatus(repoRoot, commentId, status) {
-  getComment(repoRoot, commentId);
+  const comment = getComment(repoRoot, commentId);
   appendEvent(repoRoot, {
     type: "status_changed",
     commentId,
     status,
-  });
+  }, comment.sessionId);
   return getComment(repoRoot, commentId);
 }
 
@@ -343,7 +393,7 @@ export function deleteComment(repoRoot, commentId) {
   appendEvent(repoRoot, {
     type: "comment_deleted",
     commentId,
-  });
+  }, comment.sessionId);
   return comment;
 }
 
