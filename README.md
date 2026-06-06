@@ -41,6 +41,24 @@ Comments are stored inside the reviewed repository's git directory, so Codex can
 read and update them before code is pushed to a remote review system without
 adding generated review state to the working tree.
 
+## Review workflows
+
+inline-chat supports two different local review intents:
+
+- `Human code review`: use inline comments to ask questions or record concerns
+  while reviewing another person's code. These comments are review discussion,
+  not edit instructions. Codex should answer in the comment thread when asked,
+  but should not change the reviewed code unless the user explicitly asks for a
+  patch.
+- `Agent-directed code changes`: use inline comments as tasks for Codex or
+  another coding agent while reviewing AI-generated changes. In this mode,
+  comments can request code changes. The agent should inspect the comment,
+  modify the working tree when needed, run focused validation, and reply with
+  what changed.
+
+The comment store is shared by both workflows. The expected behavior is decided
+by the active agent workflow, not by the storage path alone.
+
 ## Review modes
 
 - `Working tree`: browse the current repository files.
@@ -59,3 +77,15 @@ When the selected base ref or working-tree HEAD changes, comments from the same
 review scope are still shown in the comments panel and marked `outdated`. A
 comment is also marked `outdated` when its original line text can no longer be
 found in the current diff.
+
+## Agent interaction skill
+
+The draft skill for agent/comment interaction is stored at
+`skills/inline-chat-agent-review/SKILL.md`. It defines how an agent should:
+
+- read pending inline comments;
+- distinguish human-review questions from agent-fix tasks;
+- reply in the original comment thread;
+- avoid editing another person's reviewed code unless explicitly authorized;
+- modify code, validate, reply, and optionally resolve comments in
+  agent-directed review mode.
