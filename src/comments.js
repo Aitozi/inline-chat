@@ -21,8 +21,12 @@ export function resolveRepoRoot(input = ".") {
 }
 
 export function getBaseCommit(repoRoot) {
+  return revParse(repoRoot, "HEAD");
+}
+
+function revParse(repoRoot, ref) {
   try {
-    return execFileSync("git", ["rev-parse", "HEAD"], {
+    return execFileSync("git", ["rev-parse", ref], {
       cwd: repoRoot,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -30,6 +34,79 @@ export function getBaseCommit(repoRoot) {
   } catch {
     return null;
   }
+}
+
+function getCurrentBranch(repoRoot) {
+  try {
+    return execFileSync("git", ["branch", "--show-current"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim() || "HEAD";
+  } catch {
+    return "HEAD";
+  }
+}
+
+export function normalizeReviewTarget(repoRoot, input = {}) {
+  const mode = ["working", "base", "commit"].includes(input.mode) ? input.mode : "working";
+  if (mode === "commit") {
+    const commit = input.commit ?? "";
+    const commitSha = input.commitSha ?? revParse(repoRoot, commit) ?? commit;
+    return {
+      mode,
+      commit,
+      commitSha,
+      reviewKey: `commit:${commitSha}`,
+    };
+  }
+  if (mode === "base") {
+    const base = input.base ?? "";
+    const baseCommit = input.baseCommit ?? revParse(repoRoot, base);
+    const headCommit = input.headCommit ?? getBaseCommit(repoRoot);
+    return {
+      mode,
+      base,
+      baseCommit,
+      headCommit,
+      reviewKey: `base:${base}:${baseCommit ?? "unknown"}..${headCommit ?? "working"}`,
+    };
+  }
+  const branch = input.branch ?? getCurrentBranch(repoRoot);
+  const headCommit = input.headCommit ?? getBaseCommit(repoRoot);
+  return {
+    mode: "working",
+    branch,
+    headCommit,
+    reviewKey: `working:${branch}:${headCommit ?? "unborn"}`,
+  };
+}
+
+function reviewTargetMatch(commentTarget, filterTarget) {
+  if (!filterTarget) return { matches: true, targetChanged: false };
+  if (!commentTarget) return { matches: true, targetChanged: false };
+  if (commentTarget.reviewKey && commentTarget.reviewKey === filterTarget.reviewKey) {
+    return { matches: true, targetChanged: false };
+  }
+  if (commentTarget.mode !== filterTarget.mode) {
+    return { matches: false, targetChanged: false };
+  }
+  if (filterTarget.mode === "base") {
+    return {
+      matches: commentTarget.base === filterTarget.base,
+      targetChanged: commentTarget.base === filterTarget.base,
+    };
+  }
+  if (filterTarget.mode === "commit") {
+    return {
+      matches: commentTarget.commitSha === filterTarget.commitSha || commentTarget.commit === filterTarget.commit,
+      targetChanged: false,
+    };
+  }
+  if (!commentTarget.branch || !filterTarget.branch || commentTarget.branch === filterTarget.branch) {
+    return { matches: true, targetChanged: Boolean(commentTarget.reviewKey) };
+  }
+  return { matches: false, targetChanged: false };
 }
 
 export function resolveGitDir(repoRoot) {
@@ -117,6 +194,11 @@ export function listComments(repoRoot, filters = {}) {
   return [...comments.values()]
     .filter((comment) => !filters.status || comment.status === filters.status)
     .filter((comment) => !filters.filePath || comment.filePath === filters.filePath)
+    .map((comment) => {
+      const match = reviewTargetMatch(comment.reviewTarget, filters.reviewTarget);
+      return match.matches ? { ...comment, targetChanged: match.targetChanged } : null;
+    })
+    .filter(Boolean)
     .sort((a, b) => {
       const fileCompare = a.filePath.localeCompare(b.filePath);
       if (fileCompare !== 0) return fileCompare;
@@ -143,7 +225,7 @@ export function createComment(repoRoot, input) {
     selectedText: input.selectedText ?? "",
     contextBefore: input.contextBefore ?? [],
     contextAfter: input.contextAfter ?? [],
-    reviewTarget: input.reviewTarget ?? { mode: "working" },
+    reviewTarget: normalizeReviewTarget(repoRoot, input.reviewTarget ?? { mode: "working" }),
     status: "open",
     createdAt: now,
     updatedAt: now,

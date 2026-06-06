@@ -720,6 +720,11 @@ button:focus {
   border-color: #a6e3b7;
 }
 
+.comment-card.is-outdated {
+  border-color: #d8dee4;
+  opacity: 0.88;
+}
+
 .comment-card-header {
   align-items: center;
   background: var(--panel-subtle);
@@ -743,6 +748,12 @@ button:focus {
   white-space: nowrap;
 }
 
+.comment-badges {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
 .comment-status {
   border-radius: 999px;
   color: #fff;
@@ -757,6 +768,10 @@ button:focus {
 
 .comment-status.resolved {
   background: var(--resolved);
+}
+
+.comment-status.outdated {
+  background: #6e7781;
 }
 
 .thread {

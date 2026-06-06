@@ -8,6 +8,7 @@ import {
   createComment,
   getComment,
   listComments,
+  normalizeReviewTarget,
   resolveRepoRoot,
 } from "../src/comments.js";
 import { getDiff, getRepoInfo, getReviewDiff, getReviewRefs, getStatus, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
@@ -99,7 +100,7 @@ async function routeApi({ request, response, repoRoot, url }) {
 
   if (request.method === "GET" && url.pathname === "/api/review-diff") {
     const review = readReviewQuery(url);
-    sendJson(response, 200, { files: getReviewDiff(repoRoot, review), review });
+    sendJson(response, 200, { files: getReviewDiff(repoRoot, review), review: normalizeReviewTarget(repoRoot, review) });
     return;
   }
 
@@ -111,7 +112,8 @@ async function routeApi({ request, response, repoRoot, url }) {
   if (request.method === "GET" && url.pathname === "/api/comments") {
     const status = url.searchParams.get("status") ?? undefined;
     const filePath = url.searchParams.get("file") ?? undefined;
-    sendJson(response, 200, { comments: listComments(repoRoot, { status, filePath }) });
+    const review = normalizeReviewTarget(repoRoot, readReviewQuery(url));
+    sendJson(response, 200, { comments: listComments(repoRoot, { status, filePath, reviewTarget: review }), review });
     return;
   }
 

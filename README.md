@@ -10,6 +10,10 @@ Local pre-commit code review surface for Codex workflows.
 - Review modes for the working tree, changes against a base branch, or one commit.
 - Git-local comment storage at `.git/inline-chat/comments.jsonl`.
 - CLI for Codex to list, inspect, reply to, and resolve comments.
+- Review-target isolation so branch/base/commit reviews do not share active
+  inline comments by accident.
+- Outdated comment marking when the original target or line anchor no longer
+  matches the current diff.
 
 ## Run
 
@@ -46,5 +50,12 @@ adding generated review state to the working tree.
   inline-chat does not list, query, or fetch remote branches.
 - `Commit`: show the file snapshot from one selected commit.
 
-Inline comments include the active review target, so Codex can distinguish a
-working-tree comment from a base-branch or commit review comment.
+Inline comments include a normalized review target and `reviewKey`, so Codex can
+distinguish a working-tree comment from a base-branch or commit review comment.
+The append-only log remains shared at `.git/inline-chat/comments.jsonl`, but the
+UI and API filter it to the active review target.
+
+When the selected base ref or working-tree HEAD changes, comments from the same
+review scope are still shown in the comments panel and marked `outdated`. A
+comment is also marked `outdated` when its original line text can no longer be
+found in the current diff.

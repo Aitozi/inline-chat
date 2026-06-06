@@ -9,6 +9,7 @@ const state = {
   diffFiles: [],
   activeFile: null,
   comments: [],
+  currentReviewTarget: null,
   showStatus: "open",
   review: {
     mode: localStorage.getItem(`${storagePrefix}.mode`) ?? "working",
@@ -119,17 +120,16 @@ elements.commitRef.addEventListener("change", () => {
 elements.editor.addEventListener("scroll", updateActiveFileFromScroll);
 
 async function refresh() {
-  const [repo, comments] = await Promise.all([
-    getJson("/api/repo"),
-    getJson(`/api/comments${state.showStatus ? `?status=${state.showStatus}` : ""}`),
-  ]);
+  const repo = await getJson("/api/repo");
 
   state.repo = repo;
-  state.comments = comments.comments;
   ensureReviewDefaults({ allowMissingBase: true });
 
   const diff = await getJson(`/api/review-diff?${reviewParams()}`);
   state.diffFiles = diff.files;
+  state.currentReviewTarget = diff.review;
+  const comments = await getJson(`/api/comments?${commentParams()}`);
+  state.comments = annotateComments(comments.comments);
   if (state.activeFile && !state.diffFiles.some((file) => file.path === state.activeFile)) {
     state.activeFile = null;
   }
@@ -186,6 +186,12 @@ function reviewParams() {
   const params = new URLSearchParams({ mode: state.review.mode });
   if (state.review.mode === "base" && state.review.base) params.set("base", state.review.base);
   if (state.review.mode === "commit" && state.review.commit) params.set("commit", state.review.commit);
+  return params.toString();
+}
+
+function commentParams() {
+  const params = new URLSearchParams(reviewParams());
+  if (state.showStatus) params.set("status", state.showStatus);
   return params.toString();
 }
 
@@ -636,9 +642,34 @@ function buildCommentPayload(file, line, body) {
     selectedText: line.content,
     contextBefore: hunkLines.slice(Math.max(0, index - 3), index).map((item) => item.content),
     contextAfter: hunkLines.slice(index + 1, index + 4).map((item) => item.content),
-    reviewTarget: { ...state.review },
+    reviewTarget: state.currentReviewTarget ?? { ...state.review },
     body,
   };
+}
+
+function annotateComments(comments) {
+  return comments.map((comment) => {
+    const location = locateComment(comment);
+    return {
+      ...comment,
+      currentStartLine: location?.lineNumber ?? null,
+      outdated: Boolean(comment.targetChanged) || !location,
+    };
+  });
+}
+
+function locateComment(comment) {
+  const file = state.diffFiles.find((item) => item.path === comment.filePath);
+  if (!file) return null;
+  const lines = file.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.newLine !== null);
+  const exact = lines.find((line) =>
+    line.newLine === comment.startLine
+    && (!comment.selectedText || line.content === comment.selectedText)
+  );
+  if (exact) return { lineNumber: exact.newLine };
+  if (!comment.selectedText) return null;
+  const fuzzy = lines.find((line) => line.content === comment.selectedText);
+  return fuzzy ? { lineNumber: fuzzy.newLine } : null;
 }
 
 function renderCommentsPanel() {
@@ -654,18 +685,24 @@ function renderCommentsPanel() {
 
 function renderCommentCard(comment, options = {}) {
   const card = el("article", {
-    className: `comment-card${comment.status === "resolved" ? " is-resolved" : ""}`,
+    className: `comment-card${comment.status === "resolved" ? " is-resolved" : ""}${comment.outdated ? " is-outdated" : ""}`,
   });
+  const locationLine = comment.currentStartLine ?? comment.startLine;
   const location = el(
     "button",
-    { className: "comment-location", type: "button", title: `${comment.filePath}:${comment.startLine}` },
-    `${comment.filePath}:${comment.startLine}`,
+    { className: "comment-location", type: "button", title: `${comment.filePath}:${locationLine}` },
+    `${comment.filePath}:${locationLine}`,
   );
-  location.addEventListener("click", () => scrollToLine(comment.filePath, comment.startLine));
+  location.addEventListener("click", () => {
+    if (!comment.outdated || comment.currentStartLine) scrollToLine(comment.filePath, locationLine);
+  });
   card.append(
     el("div", { className: "comment-card-header" },
       location,
-      el("span", { className: `comment-status ${comment.status}` }, comment.status),
+      el("div", { className: "comment-badges" },
+        comment.outdated ? el("span", { className: "comment-status outdated" }, "outdated") : undefined,
+        el("span", { className: `comment-status ${comment.status}` }, comment.status),
+      ),
     ),
   );
 
@@ -716,14 +753,16 @@ function renderReplyForm(comment) {
 function commentsForLine(filePath, lineNumber) {
   return state.comments.filter((comment) =>
     comment.filePath === filePath
+    && !comment.outdated
     && reviewTargetMatches(comment.reviewTarget)
-    && comment.startLine <= lineNumber
-    && comment.endLine >= lineNumber
+    && (comment.currentStartLine ?? comment.startLine) <= lineNumber
+    && (comment.currentStartLine ?? comment.endLine) >= lineNumber
   );
 }
 
 function reviewTargetMatches(target) {
   if (!target) return true;
+  if (target.reviewKey && state.currentReviewTarget?.reviewKey) return target.reviewKey === state.currentReviewTarget.reviewKey;
   if (target.mode !== state.review.mode) return false;
   if (target.mode === "base") return target.base === state.review.base;
   if (target.mode === "commit") return target.commit === state.review.commit;
