@@ -100,7 +100,31 @@ const comment = createComment(dir, {
 });
 assert.equal(fs.existsSync(path.join(dir, ".git", "inline-chat", "comments.jsonl")), true);
 assert.equal(fs.existsSync(path.join(dir, ".inline-review")), false);
+const watchOutput = execFileSync(process.execPath, [
+  path.resolve("bin/inline-chat.js"),
+  "comments",
+  "watch",
+  "--repo",
+  dir,
+  "--once",
+  "--include-existing",
+  "--json",
+], { encoding: "utf8" });
+const pendingComments = JSON.parse(watchOutput);
+assert.equal(pendingComments.length, 1);
+assert.equal(pendingComments[0].id, comment.id);
 addReply(dir, comment.id, { body: "Renamed locally.", author: "codex" });
+const afterReplyWatchOutput = execFileSync(process.execPath, [
+  path.resolve("bin/inline-chat.js"),
+  "comments",
+  "watch",
+  "--repo",
+  dir,
+  "--once",
+  "--include-existing",
+  "--json",
+], { encoding: "utf8" });
+assert.deepEqual(JSON.parse(afterReplyWatchOutput), []);
 changeStatus(dir, comment.id, "resolved");
 
 const comments = listComments(dir);

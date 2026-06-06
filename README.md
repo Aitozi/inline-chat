@@ -25,6 +25,7 @@ repositories by opening different URLs with `?repo=<repo-root>`.
 
 ```bash
 node ./bin/inline-chat.js comments list --open --json
+node ./bin/inline-chat.js comments watch --json --repo /path/to/repo
 node ./bin/inline-chat.js comments show <comment-id> --json
 node ./bin/inline-chat.js comments reply <comment-id> --body "Fixed in the working tree."
 node ./bin/inline-chat.js comments resolve <comment-id>

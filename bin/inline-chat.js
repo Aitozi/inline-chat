@@ -19,6 +19,7 @@ Usage:
   inline-chat url [--port 48231] [--repo .]
   inline-chat stop [--port 48231]
   inline-chat comments list [--open] [--json] [--repo .]
+  inline-chat comments watch [--json] [--once] [--include-existing] [--interval 2] [--repo .]
   inline-chat comments show <id> [--json] [--repo .]
   inline-chat comments create --file <path> --line <n> --body <text> [--repo .]
   inline-chat comments reply <id> --body <text> [--repo .]
@@ -63,6 +64,52 @@ function output(value, asJson) {
     return;
   }
   console.log(JSON.stringify(value, null, 2));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pendingUserComments(repoRoot, seen) {
+  return listComments(repoRoot, { status: "open" }).filter((comment) => {
+    const latest = comment.thread.at(-1);
+    if (!latest || latest.author === "codex") return false;
+    const key = `${comment.id}:${latest.id}:${comment.status}`;
+    if (seen.has(key)) return false;
+    return true;
+  });
+}
+
+function markSeen(comments, seen) {
+  for (const comment of comments) {
+    const latest = comment.thread.at(-1);
+    if (latest) seen.add(`${comment.id}:${latest.id}:${comment.status}`);
+  }
+}
+
+async function watchComments(repoRoot, args, asJson) {
+  const intervalSeconds = Number(readFlag(args, "--interval", "2"));
+  if (!Number.isFinite(intervalSeconds) || intervalSeconds <= 0) {
+    throw new Error(`Invalid interval: ${readFlag(args, "--interval", "2")}`);
+  }
+  const once = hasFlag(args, "--once");
+  const seen = new Set();
+  if (!hasFlag(args, "--include-existing")) {
+    markSeen(pendingUserComments(repoRoot, seen), seen);
+  }
+
+  while (true) {
+    const pending = pendingUserComments(repoRoot, seen);
+    if (pending.length > 0) {
+      markSeen(pending, seen);
+      output(pending, asJson);
+      if (once) return;
+    } else if (once) {
+      output([], asJson);
+      return;
+    }
+    await sleep(intervalSeconds * 1000);
+  }
 }
 
 function readPort(args) {
@@ -175,6 +222,11 @@ async function main() {
       status: hasFlag(args, "--open") ? "open" : undefined,
     });
     output(comments, asJson);
+    return;
+  }
+
+  if (subcommand === "watch") {
+    await watchComments(repoRoot, args, asJson);
     return;
   }
 
