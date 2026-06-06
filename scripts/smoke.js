@@ -14,20 +14,22 @@ import {
 import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-"));
+const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-other-"));
 const originalPath = process.env.PATH;
 const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+const gitEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "inline-chat",
+  GIT_AUTHOR_EMAIL: "inline-chat@example.com",
+  GIT_COMMITTER_NAME: "inline-chat",
+  GIT_COMMITTER_EMAIL: "inline-chat@example.com",
+};
 execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
 fs.writeFileSync(path.join(dir, "sample.js"), "const value = 1;\nconsole.log(value);\n", "utf8");
 execFileSync("git", ["add", "sample.js"], { cwd: dir, stdio: "ignore" });
 execFileSync("git", ["commit", "-m", "Add sample"], {
   cwd: dir,
-  env: {
-    ...process.env,
-    GIT_AUTHOR_NAME: "inline-chat",
-    GIT_AUTHOR_EMAIL: "inline-chat@example.com",
-    GIT_COMMITTER_NAME: "inline-chat",
-    GIT_COMMITTER_EMAIL: "inline-chat@example.com",
-  },
+  env: gitEnv,
   stdio: "ignore",
 });
 fs.writeFileSync(path.join(dir, "sample.js"), "const value = 2;\nconsole.log(value);\n", "utf8");
@@ -43,6 +45,16 @@ execFileSync("git", ["remote", "add", "origin", "ssh://example.invalid/slow/repo
   cwd: dir,
   stdio: "ignore",
 });
+
+execFileSync("git", ["init"], { cwd: otherDir, stdio: "ignore" });
+fs.writeFileSync(path.join(otherDir, "other.js"), "const other = 1;\n", "utf8");
+execFileSync("git", ["add", "other.js"], { cwd: otherDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "Add other"], {
+  cwd: otherDir,
+  env: gitEnv,
+  stdio: "ignore",
+});
+fs.writeFileSync(path.join(otherDir, "other.js"), "const other = 2;\n", "utf8");
 
 const gitWrapperDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-git-"));
 const gitWrapper = path.join(gitWrapperDir, "git");
@@ -102,7 +114,15 @@ const address = server.address();
 assert.equal(typeof address, "object");
 const repoResponse = await fetch(`http://127.0.0.1:${address.port}/api/repo`);
 assert.equal(repoResponse.ok, true);
-assert.equal((await repoResponse.json()).app, "inline-chat");
+const repoPayload = await repoResponse.json();
+assert.equal(repoPayload.app, "inline-chat");
+assert.equal(fs.realpathSync(repoPayload.repoRoot), fs.realpathSync(dir));
+const otherRepoResponse = await fetch(`http://127.0.0.1:${address.port}/api/repo?repo=${encodeURIComponent(otherDir)}`);
+const otherRepoPayload = await otherRepoResponse.json();
+assert.equal(fs.realpathSync(otherRepoPayload.repoRoot), fs.realpathSync(otherDir));
+const otherDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(otherDir)}&mode=working`);
+const otherDiffPayload = await otherDiffResponse.json();
+assert.deepEqual(otherDiffPayload.files.map((file) => file.path), ["other.js"]);
 await new Promise((resolve) => server.close(resolve));
 
 console.log("smoke ok");

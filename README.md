@@ -17,7 +17,8 @@ Local pre-commit code review surface for Codex workflows.
 npm start
 ```
 
-Then open the URL printed by the server.
+Then open the review URL printed by the server. One inline-chat service can
+review multiple repositories by opening different URLs with `?repo=<repo-root>`.
 
 ## CLI
 
@@ -27,6 +28,7 @@ node ./bin/inline-chat.js comments show <comment-id> --json
 node ./bin/inline-chat.js comments reply <comment-id> --body "Fixed in the working tree."
 node ./bin/inline-chat.js comments resolve <comment-id>
 node ./bin/inline-chat.js stop --port 48231
+node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
 ```
 
 Comments are stored inside the reviewed repository's git directory, so Codex can

@@ -16,6 +16,7 @@ function printUsage() {
 
 Usage:
   inline-chat serve [--port 48231] [--repo .]
+  inline-chat url [--port 48231] [--repo .]
   inline-chat stop [--port 48231]
   inline-chat comments list [--open] [--json] [--repo .]
   inline-chat comments show <id> [--json] [--repo .]
@@ -114,6 +115,12 @@ async function stopServer(port) {
   return { port, pids, repoRoot: repo.repoRoot };
 }
 
+function reviewUrl(repoRoot, port) {
+  const url = new URL(`http://localhost:${port}/`);
+  url.searchParams.set("repo", repoRoot);
+  return url.toString();
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const command = args[0] ?? "serve";
@@ -129,13 +136,20 @@ async function main() {
     const server = await startServer({ repoRoot, port });
     const address = server.address();
     const actualPort = typeof address === "object" && address ? address.port : port;
-    console.log(`inline-chat review UI: http://localhost:${actualPort}`);
+    console.log(`inline-chat service: http://localhost:${actualPort}`);
+    console.log(`Review URL: ${reviewUrl(repoRoot, actualPort)}`);
     console.log(`Repo: ${repoRoot}`);
     await new Promise((resolve) => {
       const close = () => server.close(resolve);
       process.once("SIGINT", close);
       process.once("SIGTERM", close);
     });
+    return;
+  }
+
+  if (command === "url") {
+    const repoRoot = resolveRepoRoot(readFlag(args, "--repo", "."));
+    console.log(reviewUrl(repoRoot, readPort(args)));
     return;
   }
 

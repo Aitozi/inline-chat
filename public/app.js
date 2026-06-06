@@ -1,4 +1,8 @@
+const repoParam = new URLSearchParams(window.location.search).get("repo") ?? "";
+const storagePrefix = `inline-chat.${repoParam || "default"}.review`;
+
 const state = {
+  repoParam,
   repo: null,
   refs: { branches: [], commits: [] },
   diffFiles: [],
@@ -6,9 +10,9 @@ const state = {
   comments: [],
   showStatus: "open",
   review: {
-    mode: localStorage.getItem("inline-chat.review.mode") ?? "working",
-    base: localStorage.getItem("inline-chat.review.base") ?? "",
-    commit: localStorage.getItem("inline-chat.review.commit") ?? "",
+    mode: localStorage.getItem(`${storagePrefix}.mode`) ?? "working",
+    base: localStorage.getItem(`${storagePrefix}.base`) ?? "",
+    commit: localStorage.getItem(`${storagePrefix}.commit`) ?? "",
   },
   collapsedFolders: new Set(),
   branchSearchToken: 0,
@@ -124,9 +128,9 @@ function defaultBaseRef() {
 }
 
 function persistReview() {
-  localStorage.setItem("inline-chat.review.mode", state.review.mode);
-  localStorage.setItem("inline-chat.review.base", state.review.base);
-  localStorage.setItem("inline-chat.review.commit", state.review.commit);
+  localStorage.setItem(`${storagePrefix}.mode`, state.review.mode);
+  localStorage.setItem(`${storagePrefix}.base`, state.review.base);
+  localStorage.setItem(`${storagePrefix}.commit`, state.review.commit);
 }
 
 function reviewParams() {
@@ -729,14 +733,14 @@ function formatDate(value) {
 }
 
 async function getJson(url) {
-  const response = await fetch(url);
+  const response = await fetch(apiUrl(url));
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error ?? response.statusText);
   return payload;
 }
 
 async function postJson(url, body) {
-  const response = await fetch(url, {
+  const response = await fetch(apiUrl(url), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -744,6 +748,13 @@ async function postJson(url, body) {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error ?? response.statusText);
   return payload;
+}
+
+function apiUrl(url) {
+  if (!url.startsWith("/api/") || !state.repoParam) return url;
+  const api = new URL(url, window.location.origin);
+  api.searchParams.set("repo", state.repoParam);
+  return `${api.pathname}${api.search}`;
 }
 
 function el(tagName, props = {}, ...children) {

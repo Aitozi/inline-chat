@@ -8,6 +8,7 @@ import {
   createComment,
   getComment,
   listComments,
+  resolveRepoRoot,
 } from "../src/comments.js";
 import { getDiff, getRepoInfo, getReviewDiff, getReviewRefs, getStatus, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
 
@@ -23,9 +24,10 @@ const MIME_TYPES = {
 };
 
 export async function startServer({ repoRoot, port }) {
+  const defaultRepoRoot = resolveRepoRoot(repoRoot ?? ".");
   const server = http.createServer(async (request, response) => {
     try {
-      await routeRequest({ request, response, repoRoot });
+      await routeRequest({ request, response, defaultRepoRoot });
     } catch (error) {
       sendJson(response, 500, { error: error.message });
     }
@@ -38,13 +40,19 @@ export async function startServer({ repoRoot, port }) {
   return server;
 }
 
-async function routeRequest({ request, response, repoRoot }) {
+async function routeRequest({ request, response, defaultRepoRoot }) {
   const url = new URL(request.url, "http://localhost");
   if (url.pathname.startsWith("/api/")) {
+    const repoRoot = resolveRequestRepoRoot(url, defaultRepoRoot);
     await routeApi({ request, response, repoRoot, url });
     return;
   }
   serveStatic(response, url.pathname);
+}
+
+function resolveRequestRepoRoot(url, defaultRepoRoot) {
+  const repo = url.searchParams.get("repo");
+  return repo ? resolveRepoRoot(repo) : defaultRepoRoot;
 }
 
 async function routeApi({ request, response, repoRoot, url }) {
