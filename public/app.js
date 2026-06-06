@@ -13,6 +13,7 @@ const state = {
   comments: [],
   currentReviewTarget: null,
   showStatus: "open",
+  commentsCollapsed: localStorage.getItem(`${storagePrefix}.commentsCollapsed`) === "true",
   review: {
     mode: localStorage.getItem(`${storagePrefix}.mode`) ?? "working",
     base: localStorage.getItem(`${storagePrefix}.base`) ?? "",
@@ -33,6 +34,7 @@ const state = {
 
 const elements = {
   appShell: document.querySelector("#appShell"),
+  workspace: document.querySelector("#workspace"),
   repoLauncher: document.querySelector("#repoLauncher"),
   repoForm: document.querySelector("#repoForm"),
   repoInput: document.querySelector("#repoInput"),
@@ -60,6 +62,9 @@ const elements = {
   lineCount: document.querySelector("#lineCount"),
   editor: document.querySelector("#editor"),
   commentsList: document.querySelector("#commentsList"),
+  commentsPanel: document.querySelector("#commentsPanel"),
+  commentsCount: document.querySelector("#commentsCount"),
+  toggleCommentsPanel: document.querySelector("#toggleCommentsPanel"),
   commentFormTemplate: document.querySelector("#commentFormTemplate"),
 };
 
@@ -109,6 +114,7 @@ function showRepoError(message) {
 elements.refreshButton.addEventListener("click", () => refresh());
 elements.prevCommentButton.addEventListener("click", () => jumpComment("previous"));
 elements.nextCommentButton.addEventListener("click", () => jumpComment("next"));
+elements.toggleCommentsPanel.addEventListener("click", () => setCommentsCollapsed(!state.commentsCollapsed));
 elements.openOnlyButton.addEventListener("click", () => setStatusFilter("open"));
 elements.allCommentsButton.addEventListener("click", () => setStatusFilter(undefined));
 elements.reviewMode.addEventListener("change", () => {
@@ -173,6 +179,7 @@ async function refresh(options = {}) {
   renderReviewControls();
   renderFiles();
   renderCommentsPanel();
+  setCommentsCollapsed(state.commentsCollapsed);
   renderDiff();
   updateCommentJumpControls();
   if (scrollState) restoreScrollState(scrollState);
@@ -262,6 +269,16 @@ function setStatusFilter(status) {
   elements.openOnlyButton.classList.toggle("is-active", status === "open");
   elements.allCommentsButton.classList.toggle("is-active", !status);
   refresh();
+}
+
+function setCommentsCollapsed(collapsed) {
+  state.commentsCollapsed = collapsed;
+  localStorage.setItem(`${storagePrefix}.commentsCollapsed`, String(collapsed));
+  elements.workspace.classList.toggle("comments-collapsed", collapsed);
+  elements.commentsPanel.classList.toggle("is-collapsed", collapsed);
+  elements.toggleCommentsPanel.textContent = collapsed ? "Show" : "Hide";
+  elements.toggleCommentsPanel.title = collapsed ? "Show comments" : "Hide comments";
+  elements.toggleCommentsPanel.setAttribute("aria-expanded", String(!collapsed));
 }
 
 function renderRepo() {
@@ -962,6 +979,7 @@ function locateComment(comment) {
 
 function renderCommentsPanel() {
   elements.commentsList.replaceChildren();
+  elements.commentsCount.textContent = String(state.comments.length);
   updateCommentJumpControls();
   if (state.comments.length === 0) {
     elements.commentsList.append(el("div", { className: "muted" }, "No comments."));

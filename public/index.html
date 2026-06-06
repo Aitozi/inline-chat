@@ -71,7 +71,7 @@
         </div>
       </header>
 
-      <main class="workspace">
+      <main id="workspace" class="workspace">
         <aside class="files-panel">
           <div class="panel-header">
             <span>Files</span>
@@ -94,9 +94,11 @@
           </div>
         </section>
 
-        <aside class="comments-panel">
-          <div class="panel-header">
-            <span>Comments</span>
+        <aside id="commentsPanel" class="comments-panel">
+          <div class="panel-header comments-header">
+            <span class="comments-title">Comments</span>
+            <span id="commentsCount" class="comments-count"></span>
+            <button id="toggleCommentsPanel" class="panel-toggle" type="button" aria-expanded="true">Hide</button>
           </div>
           <div id="commentsList" class="comments-list"></div>
         </aside>

@@ -280,6 +280,10 @@ button.primary {
   padding: 12px;
 }
 
+.workspace.comments-collapsed {
+  grid-template-columns: 320px minmax(0, 1fr) 44px;
+}
+
 .files-panel,
 .editor-panel,
 .comments-panel {
@@ -311,6 +315,10 @@ button.primary {
   grid-area: comments;
 }
 
+.comments-panel.is-collapsed {
+  grid-template-rows: 1fr;
+}
+
 .panel-header {
   align-items: center;
   background: var(--panel-subtle);
@@ -322,6 +330,45 @@ button.primary {
   justify-content: space-between;
   min-height: 40px;
   padding: 0 12px;
+}
+
+.comments-header {
+  gap: 8px;
+}
+
+.comments-title {
+  flex: 1 1 auto;
+}
+
+.comments-count {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.panel-toggle {
+  min-height: 28px;
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.comments-panel.is-collapsed .comments-header {
+  align-items: center;
+  border-bottom: 0;
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.comments-panel.is-collapsed .comments-title,
+.comments-panel.is-collapsed .comments-count,
+.comments-panel.is-collapsed .comments-list {
+  display: none;
+}
+
+.comments-panel.is-collapsed .panel-toggle {
+  height: 100%;
+  padding: 0;
+  writing-mode: vertical-rl;
 }
 
 .editor-header {
