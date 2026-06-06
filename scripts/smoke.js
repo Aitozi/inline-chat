@@ -33,6 +33,10 @@ execFileSync("git", ["commit", "-m", "Add sample"], {
   env: gitEnv,
   stdio: "ignore",
 });
+const initialCommit = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: dir,
+  encoding: "utf8",
+}).trim();
 fs.writeFileSync(path.join(dir, "sample.js"), "const value = 2;\nconsole.log(value);\n", "utf8");
 const defaultBranch = execFileSync("git", ["branch", "--show-current"], {
   cwd: dir,
@@ -92,6 +96,30 @@ assert.equal(diff[0].additions, 1);
 assert.equal(diff[0].deletions, 1);
 assert.equal(diff[0].hunks[0].lines.some((line) => line.type === "add" && line.newLine === 1), true);
 assert.equal(getReviewDiff(dir, { mode: "base", base: `origin/${defaultBranch}` }).length, 1);
+
+const advancedBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-advanced-base-"));
+execFileSync("git", ["init"], { cwd: advancedBaseDir, stdio: "ignore" });
+fs.writeFileSync(path.join(advancedBaseDir, "base.txt"), "base\n", "utf8");
+execFileSync("git", ["add", "base.txt"], { cwd: advancedBaseDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "base"], { cwd: advancedBaseDir, env: gitEnv, stdio: "ignore" });
+const advancedBaseBranch = execFileSync("git", ["branch", "--show-current"], {
+  cwd: advancedBaseDir,
+  encoding: "utf8",
+}).trim();
+execFileSync("git", ["branch", "feature"], { cwd: advancedBaseDir, stdio: "ignore" });
+fs.writeFileSync(path.join(advancedBaseDir, "target-only.txt"), "target\n", "utf8");
+execFileSync("git", ["add", "target-only.txt"], { cwd: advancedBaseDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "advance target"], { cwd: advancedBaseDir, env: gitEnv, stdio: "ignore" });
+execFileSync("git", ["switch", "feature"], { cwd: advancedBaseDir, stdio: "ignore" });
+fs.writeFileSync(path.join(advancedBaseDir, "feature.txt"), "feature\n", "utf8");
+execFileSync("git", ["add", "feature.txt"], { cwd: advancedBaseDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "feature"], { cwd: advancedBaseDir, env: gitEnv, stdio: "ignore" });
+assert.deepEqual(listRepoFiles(advancedBaseDir, { mode: "base", base: advancedBaseBranch }), ["feature.txt"]);
+assert.deepEqual(getReviewDiff(advancedBaseDir, { mode: "base", base: advancedBaseBranch }).map((file) => file.path), ["feature.txt"]);
+assert.equal(normalizeReviewTarget(advancedBaseDir, { mode: "base", base: advancedBaseBranch }).baseCommit, execFileSync("git", ["rev-list", "--max-parents=0", "HEAD"], {
+  cwd: advancedBaseDir,
+  encoding: "utf8",
+}).trim());
 
 const comment = createComment(dir, {
   filePath: "sample.js",
@@ -176,6 +204,16 @@ execFileSync("git", ["commit", "-m", "Update sample"], {
   env: gitEnv,
   stdio: "ignore",
 });
+assert.deepEqual(listRepoFiles(dir, { mode: "range", start: initialCommit, end: "HEAD" }), ["sample.js"]);
+assert.equal(readTextFile(dir, "sample.js", { mode: "range", start: initialCommit, end: "HEAD" }).includes("value = 2"), true);
+const rangeDiff = getReviewDiff(dir, { mode: "range", start: initialCommit, end: "HEAD" });
+assert.equal(rangeDiff.length, 1);
+assert.equal(rangeDiff[0].path, "sample.js");
+assert.equal(rangeDiff[0].additions, 1);
+assert.equal(rangeDiff[0].deletions, 1);
+const rangeTarget = normalizeReviewTarget(dir, { mode: "range", start: initialCommit, end: "HEAD" });
+assert.equal(rangeTarget.mode, "range");
+assert.equal(rangeTarget.startCommit, initialCommit);
 const changedTargetComments = listComments(dir, { reviewTarget: normalizeReviewTarget(dir, { mode: "base", base: defaultBranch }) });
 const changedTargetComment = changedTargetComments.find((item) => item.id === comment.id);
 const legacyChangedTargetComment = changedTargetComments.find((item) => item.id === legacyTargetComment.id);
@@ -201,6 +239,11 @@ assert.equal(fs.realpathSync(otherRepoPayload.repoRoot), fs.realpathSync(otherDi
 const otherDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(otherDir)}&mode=working`);
 const otherDiffPayload = await otherDiffResponse.json();
 assert.deepEqual(otherDiffPayload.files.map((file) => file.path), ["other.js"]);
+const rangeDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?mode=range&start=${encodeURIComponent(initialCommit)}&end=HEAD`);
+const rangeDiffPayload = await rangeDiffResponse.json();
+assert.deepEqual(rangeDiffPayload.files.map((file) => file.path), ["sample.js"]);
+assert.equal(rangeDiffPayload.review.mode, "range");
+assert.equal(rangeDiffPayload.review.startCommit, initialCommit);
 const commentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const commentsPayload = await commentsResponse.json();
 assert.deepEqual(new Set(commentsPayload.comments.map((item) => item.id)), new Set([comment.id, legacyTargetComment.id]));

@@ -37,6 +37,7 @@
               <option value="working">Working tree</option>
               <option value="base">Against base</option>
               <option value="commit">Commit</option>
+              <option value="range">Commit range</option>
             </select>
           </label>
           <label class="control branch-control" id="baseControl">
@@ -47,6 +48,11 @@
           <label class="control" id="commitControl">
             <span>Commit</span>
             <select id="commitRef"></select>
+          </label>
+          <label class="control" id="rangeControl">
+            <span>Start commit</span>
+            <select id="rangeStartRef"></select>
+            <small id="rangeEndLabel" class="control-hint"></small>
           </label>
           <button id="refreshButton" type="button">Refresh</button>
           <button id="openOnlyButton" type="button" class="is-active" title="Show unresolved comments">Unresolved</button>
@@ -59,6 +65,10 @@
           <div class="panel-header">
             <span>Files</span>
             <span id="fileCount"></span>
+          </div>
+          <div class="file-search-bar">
+            <input id="fileSearch" class="file-search" type="search" placeholder="Search files..." autocomplete="off" spellcheck="false" />
+            <span id="fileSearchMeta" class="file-search-meta" hidden></span>
           </div>
           <div id="fileList" class="file-list"></div>
         </aside>

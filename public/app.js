@@ -8,6 +8,7 @@ const state = {
   refs: { branches: [], commits: [] },
   diffFiles: [],
   activeFile: null,
+  fileSearch: "",
   comments: [],
   currentReviewTarget: null,
   showStatus: "open",
@@ -15,10 +16,16 @@ const state = {
     mode: localStorage.getItem(`${storagePrefix}.mode`) ?? "working",
     base: localStorage.getItem(`${storagePrefix}.base`) ?? "",
     commit: localStorage.getItem(`${storagePrefix}.commit`) ?? "",
+    rangeStart: localStorage.getItem(`${storagePrefix}.rangeStart`) ?? "",
   },
   collapsedFolders: new Set(),
   collapsedDiffFiles: new Set(),
   expandedDiffFiles: new Set(),
+  reviewedFiles: new Set(),
+  expandedFolds: new Set(),
+  loadingFolds: new Set(),
+  foldErrors: new Map(),
+  fileTextCache: new Map(),
   branchSearchToken: 0,
   branchSearchTimer: null,
 };
@@ -39,7 +46,12 @@ const elements = {
   commitRef: document.querySelector("#commitRef"),
   baseControl: document.querySelector("#baseControl"),
   commitControl: document.querySelector("#commitControl"),
+  rangeControl: document.querySelector("#rangeControl"),
+  rangeStartRef: document.querySelector("#rangeStartRef"),
+  rangeEndLabel: document.querySelector("#rangeEndLabel"),
   fileCount: document.querySelector("#fileCount"),
+  fileSearch: document.querySelector("#fileSearch"),
+  fileSearchMeta: document.querySelector("#fileSearchMeta"),
   fileList: document.querySelector("#fileList"),
   activeFile: document.querySelector("#activeFile"),
   lineCount: document.querySelector("#lineCount"),
@@ -117,9 +129,19 @@ elements.commitRef.addEventListener("change", () => {
   persistReview();
   refresh();
 });
+elements.rangeStartRef.addEventListener("change", () => {
+  state.review.rangeStart = elements.rangeStartRef.value;
+  persistReview();
+  refresh();
+});
+elements.fileSearch.addEventListener("input", () => {
+  state.fileSearch = elements.fileSearch.value;
+  renderFiles();
+});
 elements.editor.addEventListener("scroll", updateActiveFileFromScroll);
 
-async function refresh() {
+async function refresh(options = {}) {
+  const scrollState = options.preserveScroll ? captureScrollState() : null;
   const repo = await getJson("/api/repo");
 
   state.repo = repo;
@@ -128,11 +150,16 @@ async function refresh() {
   const diff = await getJson(`/api/review-diff?${reviewParams()}`);
   state.diffFiles = diff.files;
   state.currentReviewTarget = diff.review;
+  loadReviewedFiles();
   const [currentComments, allComments] = await Promise.all([
     getJson(`/api/comments?${commentParams()}`),
     getJson(`/api/comments?${commentParams({ scope: "all" })}`),
   ]);
   state.comments = annotateComments(currentComments.comments, allComments.comments);
+  state.expandedFolds.clear();
+  state.loadingFolds.clear();
+  state.foldErrors.clear();
+  state.fileTextCache.clear();
   if (state.activeFile && !state.diffFiles.some((file) => file.path === state.activeFile)) {
     state.activeFile = null;
   }
@@ -142,7 +169,22 @@ async function refresh() {
   renderFiles();
   renderCommentsPanel();
   renderDiff();
+  if (scrollState) restoreScrollState(scrollState);
   loadReviewRefs();
+}
+
+function captureScrollState() {
+  return {
+    commentsList: elements.commentsList.scrollTop,
+    editor: elements.editor.scrollTop,
+    fileList: elements.fileList.scrollTop,
+  };
+}
+
+function restoreScrollState(scrollState) {
+  elements.editor.scrollTop = scrollState.editor;
+  elements.commentsList.scrollTop = scrollState.commentsList;
+  elements.fileList.scrollTop = scrollState.fileList;
 }
 
 async function loadReviewRefs() {
@@ -159,8 +201,11 @@ function ensureReviewDefaults(options = {}) {
   if (!state.refs.commits.some((commit) => commit.sha === state.review.commit)) {
     state.review.commit = state.refs.commits[0]?.sha ?? "";
   }
-  if (!["working", "base", "commit"].includes(state.review.mode)) {
+  if (!["working", "base", "commit", "range"].includes(state.review.mode)) {
     state.review.mode = "working";
+  }
+  if (!state.refs.commits.some((commit) => commit.sha === state.review.rangeStart)) {
+    state.review.rangeStart = state.refs.commits[1]?.sha ?? state.refs.commits[0]?.sha ?? "";
   }
   persistReview();
 }
@@ -183,12 +228,17 @@ function persistReview() {
   localStorage.setItem(`${storagePrefix}.mode`, state.review.mode);
   localStorage.setItem(`${storagePrefix}.base`, state.review.base);
   localStorage.setItem(`${storagePrefix}.commit`, state.review.commit);
+  localStorage.setItem(`${storagePrefix}.rangeStart`, state.review.rangeStart);
 }
 
 function reviewParams() {
   const params = new URLSearchParams({ mode: state.review.mode });
   if (state.review.mode === "base" && state.review.base) params.set("base", state.review.base);
   if (state.review.mode === "commit" && state.review.commit) params.set("commit", state.review.commit);
+  if (state.review.mode === "range" && state.review.rangeStart) {
+    params.set("start", state.review.rangeStart);
+    params.set("end", "HEAD");
+  }
   return params.toString();
 }
 
@@ -231,9 +281,18 @@ function renderReviewControls() {
   elements.reviewMode.value = state.review.mode;
   elements.baseControl.hidden = state.review.mode !== "base";
   elements.commitControl.hidden = state.review.mode !== "commit";
+  elements.rangeControl.hidden = state.review.mode !== "range";
   elements.baseRef.value = state.review.base;
   hideBaseResults();
+  const commitOptions = state.refs.commits.map((commit) => el(
+    "option",
+    { value: commit.sha },
+    `${commit.shortSha} ${commit.subject}`,
+  ));
   elements.commitRef.replaceChildren(
+    ...commitOptions.map((option) => option.cloneNode(true)),
+  );
+  elements.rangeStartRef.replaceChildren(
     ...state.refs.commits.map((commit) => el(
       "option",
       { value: commit.sha },
@@ -241,6 +300,9 @@ function renderReviewControls() {
     )),
   );
   elements.commitRef.value = state.review.commit;
+  elements.rangeStartRef.value = state.review.rangeStart;
+  const headCommit = state.refs.commits[0];
+  elements.rangeEndLabel.textContent = headCommit ? `End: HEAD @ ${headCommit.shortSha}` : "End: HEAD";
 }
 
 function handleBaseKeydown(event) {
@@ -333,20 +395,41 @@ function hideBaseResults() {
 
 function renderFiles() {
   elements.fileList.replaceChildren();
-  elements.fileCount.textContent = String(state.diffFiles.length);
+  const visibleFiles = filteredDiffFiles();
+  const search = normalizedFileSearch();
+  elements.fileCount.textContent = search
+    ? `${visibleFiles.length}/${state.diffFiles.length}`
+    : String(state.diffFiles.length);
+  elements.fileSearchMeta.hidden = !search;
+  elements.fileSearchMeta.textContent = search ? `${visibleFiles.length} matched` : "";
   if (state.diffFiles.length === 0) {
     elements.fileList.append(el("div", { className: "muted" }, emptyFilesMessage()));
     return;
   }
-  const tree = compactFileTree(buildFileTree(state.diffFiles), true);
+  if (visibleFiles.length === 0) {
+    elements.fileList.append(el("div", { className: "muted" }, `No files match "${state.fileSearch.trim()}".`));
+    return;
+  }
+  const tree = compactFileTree(buildFileTree(visibleFiles), true);
   for (const child of sortedTreeChildren(tree.children)) {
     elements.fileList.append(renderTreeNode(child, 0));
   }
 }
 
+function normalizedFileSearch() {
+  return state.fileSearch.trim().toLowerCase();
+}
+
+function filteredDiffFiles() {
+  const search = normalizedFileSearch();
+  if (!search) return state.diffFiles;
+  return state.diffFiles.filter((file) => file.path.toLowerCase().includes(search));
+}
+
 function emptyFilesMessage() {
   if (state.review.mode === "base") return "No changed files for this base.";
   if (state.review.mode === "commit") return "No files in this commit.";
+  if (state.review.mode === "range") return "No files in this commit range.";
   return "No working tree changes.";
 }
 
@@ -415,7 +498,7 @@ function sortedTreeChildren(children) {
 function renderTreeNode(node, depth) {
   if (node.type === "folder") {
     const wrapper = el("div", { className: "tree-group" });
-    const collapsed = state.collapsedFolders.has(node.path);
+    const collapsed = !normalizedFileSearch() && state.collapsedFolders.has(node.path);
     const row = el(
       "button",
       {
@@ -425,12 +508,12 @@ function renderTreeNode(node, depth) {
         title: node.path,
       },
       el("span", { className: "tree-caret" }, collapsed ? ">" : "v"),
-      el("span", { className: "tree-name" }, node.displayName ?? node.name),
+      el("span", { className: "tree-name" }, fileSearchLabel(node.displayName ?? node.name)),
     );
     row.addEventListener("click", () => {
       if (collapsed) state.collapsedFolders.delete(node.path);
       else state.collapsedFolders.add(node.path);
-      renderFiles();
+      renderFilesPreservingFileListScroll();
     });
     wrapper.append(row);
     if (!collapsed) {
@@ -453,11 +536,29 @@ function renderTreeNode(node, depth) {
       "data-file-path": node.path,
     },
     el("span", { className: `file-kind ${fileKind(node.path)}` }, fileKindLabel(node.path)),
-    el("span", { className: "tree-name" }, node.name),
+    el("span", { className: "tree-name" }, fileSearchLabel(node.name)),
     count ? el("strong", { className: "comment-count" }, String(count)) : "",
   );
   button.addEventListener("click", () => scrollToFile(node.path));
   return button;
+}
+
+function renderFilesPreservingFileListScroll() {
+  const scrollTop = elements.fileList.scrollTop;
+  renderFiles();
+  elements.fileList.scrollTop = scrollTop;
+}
+
+function fileSearchLabel(text) {
+  const search = normalizedFileSearch();
+  if (!search) return text;
+  const matchIndex = text.toLowerCase().indexOf(search);
+  if (matchIndex === -1) return text;
+  return [
+    text.slice(0, matchIndex),
+    el("mark", { className: "tree-search-match" }, text.slice(matchIndex, matchIndex + search.length)),
+    text.slice(matchIndex + search.length),
+  ];
 }
 
 function renderDiff() {
@@ -485,14 +586,20 @@ function reviewTitle() {
     const commit = state.refs.commits.find((item) => item.sha === state.review.commit);
     return commit ? `Commit ${commit.shortSha}` : "Commit";
   }
+  if (state.review.mode === "range") {
+    const start = state.refs.commits.find((item) => item.sha === state.review.rangeStart);
+    const end = state.refs.commits[0];
+    return `Changes from ${start?.shortSha ?? "start"} to ${end ? `HEAD @ ${end.shortSha}` : "HEAD"}`;
+  }
   return "Working tree changes";
 }
 
 function renderDiffFile(file) {
   const isActive = file.path === state.activeFile;
+  const isReviewed = state.reviewedFiles.has(file.path);
   const isCollapsed = shouldCollapseDiffFile(file);
   const card = el("section", {
-    className: `diff-file${isActive ? " is-active" : ""}${isCollapsed ? " is-collapsed" : ""}`,
+    className: `diff-file${isActive ? " is-active" : ""}${isCollapsed ? " is-collapsed" : ""}${isReviewed ? " is-reviewed" : ""}`,
     id: fileAnchor(file.path),
     "data-file-path": file.path,
   });
@@ -509,11 +616,28 @@ function renderDiffFile(file) {
     event.stopPropagation();
     toggleDiffFile(file.path);
   });
+  const reviewedInput = el("input", {
+    type: "checkbox",
+    title: isReviewed ? "Mark file as not reviewed" : "Mark file as reviewed",
+  });
+  reviewedInput.checked = isReviewed;
+  reviewedInput.addEventListener("change", (event) => {
+    event.stopPropagation();
+    setFileReviewed(file.path, reviewedInput.checked);
+  });
+  const reviewedToggle = el(
+    "label",
+    { className: `reviewed-toggle${isReviewed ? " is-reviewed" : ""}` },
+    reviewedInput,
+    "Reviewed",
+  );
+  reviewedToggle.addEventListener("click", (event) => event.stopPropagation());
   const header = el(
     "div",
     { className: "diff-file-header" },
     collapseButton,
     el("span", { className: "diff-file-path" }, file.path),
+    reviewedToggle,
     el("span", { className: "diff-file-stats" },
       el("span", { className: "stat-add" }, `+${file.additions}`),
       " ",
@@ -529,13 +653,17 @@ function renderDiffFile(file) {
   }
 
   const body = el("div", { className: "diff-file-body" });
+  let previousOldLine = 0;
   let previousNewLine = 0;
   for (const hunk of file.hunks) {
-    const gap = Math.max(0, hunk.newStart - previousNewLine - 1);
-    if (gap > 0) body.append(renderFoldRow(gap));
+    const oldGap = Math.max(0, hunk.oldStart - previousOldLine - 1);
+    const newGap = Math.max(0, hunk.newStart - previousNewLine - 1);
+    const gap = Math.min(oldGap, newGap);
+    if (gap > 0) body.append(renderFoldRow(file, previousOldLine + 1, previousNewLine + 1, gap));
     for (const line of hunk.lines) {
       body.append(renderDiffLine(file, line));
     }
+    previousOldLine = hunk.lines.reduce((lineNumber, line) => line.oldLine ?? lineNumber, previousOldLine);
     previousNewLine = hunk.lines.reduce((lineNumber, line) => line.newLine ?? lineNumber, previousNewLine);
   }
   card.append(body);
@@ -548,6 +676,7 @@ function changedLineCount(file) {
 
 function shouldCollapseDiffFile(file) {
   if (state.expandedDiffFiles.has(file.path)) return false;
+  if (state.reviewedFiles.has(file.path)) return true;
   if (state.collapsedDiffFiles.has(file.path)) return true;
   return changedLineCount(file) > DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD;
 }
@@ -562,15 +691,126 @@ function toggleDiffFile(filePath) {
     state.collapsedDiffFiles.add(filePath);
     state.expandedDiffFiles.delete(filePath);
   }
-  renderDiff();
-  document.querySelector(`#${cssEscape(fileAnchor(filePath))}`)?.scrollIntoView({ block: "start" });
+  renderDiffPreservingEditorScroll();
 }
 
-function renderFoldRow(count) {
-  return el("div", { className: "diff-fold-row" },
-    el("div", { className: "fold-icon" }, "^"),
-    el("div", { className: "fold-label" }, `${count} unmodified ${count === 1 ? "line" : "lines"}`),
+function setFileReviewed(filePath, reviewed) {
+  if (reviewed) {
+    state.reviewedFiles.add(filePath);
+    state.expandedDiffFiles.delete(filePath);
+    state.collapsedDiffFiles.add(filePath);
+  } else {
+    state.reviewedFiles.delete(filePath);
+    state.collapsedDiffFiles.delete(filePath);
+  }
+  persistReviewedFiles();
+  renderDiffPreservingEditorScroll();
+}
+
+function renderDiffPreservingEditorScroll() {
+  const scrollTop = elements.editor.scrollTop;
+  renderDiff();
+  elements.editor.scrollTop = scrollTop;
+}
+
+function loadReviewedFiles() {
+  try {
+    const paths = JSON.parse(localStorage.getItem(reviewedFilesStorageKey()) ?? "[]");
+    state.reviewedFiles = new Set(Array.isArray(paths) ? paths : []);
+  } catch {
+    state.reviewedFiles = new Set();
+  }
+}
+
+function persistReviewedFiles() {
+  localStorage.setItem(reviewedFilesStorageKey(), JSON.stringify([...state.reviewedFiles].sort()));
+}
+
+function reviewedFilesStorageKey() {
+  const reviewKey = state.currentReviewTarget?.reviewKey ?? reviewParams();
+  return `${storagePrefix}.reviewed.${encodeURIComponent(reviewKey)}`;
+}
+
+function renderFoldRow(file, oldStart, newStart, count) {
+  const key = foldKey(file.path, oldStart, newStart, count);
+  if (state.expandedFolds.has(key)) {
+    return renderExpandedFold(file, oldStart, newStart, count, key);
+  }
+
+  const label = state.loadingFolds.has(key)
+    ? "Loading unmodified lines..."
+    : state.foldErrors.get(key) ?? `${count} unmodified ${count === 1 ? "line" : "lines"}`;
+  const button = el(
+    "button",
+    {
+      className: `diff-fold-row${state.foldErrors.has(key) ? " has-error" : ""}`,
+      type: "button",
+      title: "Expand unmodified lines",
+    },
+    el("div", { className: "fold-icon" }, "v"),
+    el("div", { className: "fold-label" }, label),
   );
+  button.addEventListener("click", () => expandFold(file.path, key));
+  return button;
+}
+
+function renderExpandedFold(file, oldStart, newStart, count, key) {
+  const fragment = document.createDocumentFragment();
+  const lines = state.fileTextCache.get(fileContentCacheKey(file.path)) ?? [];
+  for (let index = 0; index < count; index += 1) {
+    fragment.append(renderDiffLine(file, {
+      type: "context",
+      oldLine: oldStart + index,
+      newLine: newStart + index,
+      content: lines[newStart + index - 1] ?? "",
+    }));
+  }
+  const collapseButton = el(
+    "button",
+    { className: "diff-fold-row is-expanded", type: "button", title: "Collapse unmodified lines" },
+    el("div", { className: "fold-icon" }, "^"),
+    el("div", { className: "fold-label" }, `Hide ${count} unmodified ${count === 1 ? "line" : "lines"}`),
+  );
+  collapseButton.addEventListener("click", () => {
+    state.expandedFolds.delete(key);
+    renderDiffPreservingEditorScroll();
+  });
+  fragment.append(collapseButton);
+  return fragment;
+}
+
+async function expandFold(filePath, key) {
+  state.foldErrors.delete(key);
+  state.loadingFolds.add(key);
+  renderDiffPreservingEditorScroll();
+  try {
+    await loadFileText(filePath);
+    state.expandedFolds.add(key);
+  } catch (error) {
+    state.foldErrors.set(key, error.message);
+  } finally {
+    state.loadingFolds.delete(key);
+    renderDiffPreservingEditorScroll();
+  }
+}
+
+async function loadFileText(filePath) {
+  const key = fileContentCacheKey(filePath);
+  if (state.fileTextCache.has(key)) return;
+  const params = new URLSearchParams(reviewParams());
+  params.set("path", filePath);
+  const payload = await getJson(`/api/file?${params}`);
+  const lines = payload.content.replace(/\r\n/g, "\n").split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  state.fileTextCache.set(key, lines);
+}
+
+function fileContentCacheKey(filePath) {
+  return `${state.currentReviewTarget?.reviewKey ?? reviewParams()}:${filePath}`;
+}
+
+function foldKey(filePath, oldStart, newStart, count) {
+  return `${filePath}:${oldStart}:${newStart}:${count}`;
 }
 
 function renderDiffLine(file, line) {
@@ -738,7 +978,7 @@ function renderCommentCard(comment, options = {}) {
     const resolveButton = el("button", { type: "button", "data-action": "resolve" }, "Resolve");
     resolveButton.addEventListener("click", async () => {
       await postJson(`/api/comments/${encodeURIComponent(comment.id)}/resolve`, {});
-      await refresh();
+      await refresh({ preserveScroll: true });
     });
     actions.append(resolveButton);
     card.append(actions);
@@ -747,9 +987,138 @@ function renderCommentCard(comment, options = {}) {
 }
 
 function renderMessage(message) {
+  const body = el("div", {
+    className: `message-body${message.author === "codex" ? " is-structured" : ""}`,
+  });
+  if (message.author === "codex") {
+    body.append(renderStructuredText(message.body));
+  } else {
+    body.textContent = message.body;
+  }
   return el("div", { className: `message ${message.author}` },
     el("div", { className: "message-meta" }, `${message.author} · ${formatDate(message.createdAt)}`),
-    el("div", { className: "message-body" }, message.body),
+    body,
+  );
+}
+
+function renderStructuredText(text) {
+  const container = el("div", { className: "structured-message" });
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let paragraphLines = [];
+  let currentList = null;
+  let codeFence = null;
+
+  const flushParagraph = () => {
+    if (paragraphLines.length === 0) return;
+    appendStructuredParagraph(container, paragraphLines.join(" ").trim());
+    paragraphLines = [];
+  };
+  const flushList = () => {
+    currentList = null;
+  };
+  const appendListItem = (type, content) => {
+    if (!currentList || currentList.tagName.toLowerCase() !== type) {
+      currentList = el(type, { className: "structured-list" });
+      container.append(currentList);
+    }
+    currentList.append(el("li", {}, renderInlineText(content)));
+  };
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^```(\S*)?\s*$/);
+    if (fenceMatch && !codeFence) {
+      flushParagraph();
+      flushList();
+      codeFence = { language: fenceMatch[1] ?? "", lines: [] };
+      continue;
+    }
+    if (fenceMatch && codeFence) {
+      container.append(renderCodeBlock(codeFence.lines.join("\n"), codeFence.language));
+      codeFence = null;
+      continue;
+    }
+    if (codeFence) {
+      codeFence.lines.push(line);
+      continue;
+    }
+
+    if (!line.trim()) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    const ordered = line.match(/^\s*\d+[.)、]\s+(.+)$/);
+    if (ordered) {
+      flushParagraph();
+      appendListItem("ol", ordered[1]);
+      continue;
+    }
+    const unordered = line.match(/^\s*[-*]\s+(.+)$/);
+    if (unordered) {
+      flushParagraph();
+      appendListItem("ul", unordered[1]);
+      continue;
+    }
+
+    flushList();
+    paragraphLines.push(line.trim());
+  }
+
+  if (codeFence) {
+    container.append(renderCodeBlock(codeFence.lines.join("\n"), codeFence.language));
+  }
+  flushParagraph();
+  return container;
+}
+
+function appendStructuredParagraph(container, text) {
+  const inlineOrderedList = splitInlineOrderedList(text);
+  if (!inlineOrderedList) {
+    container.append(el("p", {}, renderInlineText(text)));
+    return;
+  }
+  if (inlineOrderedList.lead) {
+    container.append(el("p", {}, renderInlineText(inlineOrderedList.lead)));
+  }
+  const list = el("ol", { className: "structured-list" });
+  for (const item of inlineOrderedList.items) {
+    list.append(el("li", {}, renderInlineText(item)));
+  }
+  container.append(list);
+}
+
+function splitInlineOrderedList(text) {
+  const markers = [...text.matchAll(/(?:^|[：:；;]\s*)(\d+)[.)、]\s+/g)];
+  if (markers.length < 2 || markers[0][1] !== "1") return null;
+
+  const firstNumberOffset = markers[0][0].search(/\d/);
+  const lead = text.slice(0, markers[0].index + firstNumberOffset).trim();
+  const items = markers.map((marker, index) => {
+    const start = marker.index + marker[0].length;
+    const end = markers[index + 1]?.index ?? text.length;
+    return text.slice(start, end).replace(/[；;]\s*$/, "").trim();
+  }).filter(Boolean);
+  return items.length >= 2 ? { lead, items } : null;
+}
+
+function renderInlineText(text) {
+  const fragment = document.createDocumentFragment();
+  const pattern = /`([^`]+)`/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) fragment.append(text.slice(lastIndex, match.index));
+    fragment.append(el("code", {}, match[1]));
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) fragment.append(text.slice(lastIndex));
+  return fragment;
+}
+
+function renderCodeBlock(code, language) {
+  return el("pre", { className: "structured-code", "data-language": language || undefined },
+    el("code", {}, code),
   );
 }
 
@@ -763,7 +1132,7 @@ function renderReplyForm(comment) {
     const body = new FormData(form).get("body").trim();
     if (!body) return;
     await postJson(`/api/comments/${encodeURIComponent(comment.id)}/reply`, { body, author: "user" });
-    await refresh();
+    await refresh({ preserveScroll: true });
   });
   return form;
 }
@@ -785,6 +1154,7 @@ function reviewTargetMatches(target) {
   if (target.mode !== state.review.mode) return false;
   if (target.mode === "base") return target.base === state.review.base;
   if (target.mode === "commit") return target.commit === state.review.commit;
+  if (target.mode === "range") return target.start === state.review.rangeStart;
   return true;
 }
 

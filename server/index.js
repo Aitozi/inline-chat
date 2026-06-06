@@ -212,5 +212,7 @@ function readReviewQuery(url) {
     mode,
     base: url.searchParams.get("base") ?? undefined,
     commit: url.searchParams.get("commit") ?? undefined,
+    start: url.searchParams.get("start") ?? undefined,
+    end: url.searchParams.get("end") ?? undefined,
   };
 }

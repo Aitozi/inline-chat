@@ -85,9 +85,30 @@ export function getReviewDiffText(repoRoot, review = {}) {
         "--",
       ]);
     }
+    if (review.mode === "range" && review.start) {
+      const end = review.end ?? "HEAD";
+      assertLocalRef(repoRoot, review.start);
+      assertLocalRef(repoRoot, end);
+      return runGit(repoRoot, [
+        "diff",
+        "--no-ext-diff",
+        "--unified=4",
+        "--diff-filter=ACMRT",
+        review.start,
+        end,
+        "--",
+      ]);
+    }
     if (review.mode === "base" && review.base) {
       assertLocalRef(repoRoot, review.base);
-      return runGit(repoRoot, ["diff", "--no-ext-diff", "--unified=4", "--diff-filter=ACMRT", review.base, "--"]);
+      return runGit(repoRoot, [
+        "diff",
+        "--no-ext-diff",
+        "--unified=4",
+        "--diff-filter=ACMRT",
+        mergeBase(repoRoot, review.base) ?? review.base,
+        "--",
+      ]);
     }
     return runGit(repoRoot, ["diff", "HEAD", ...commonArgs]);
   } catch {
@@ -164,6 +185,9 @@ export function listRepoFiles(repoRoot, review = {}) {
   if (review.mode === "commit" && review.commit) {
     return listCommitFiles(repoRoot, review.commit);
   }
+  if (review.mode === "range" && review.start) {
+    return listChangedFilesInRange(repoRoot, review.start, review.end ?? "HEAD");
+  }
   if (review.mode === "base" && review.base) {
     return listChangedFilesAgainstBase(repoRoot, review.base);
   }
@@ -183,7 +207,22 @@ export function listChangedFilesAgainstBase(repoRoot, base) {
   const paths = new Set();
   try {
     assertLocalRef(repoRoot, base);
-    for (const line of runGit(repoRoot, ["diff", "--name-only", "--diff-filter=ACMRT", base, "--"]).split("\n")) {
+    const baseCommit = mergeBase(repoRoot, base) ?? base;
+    for (const line of runGit(repoRoot, ["diff", "--name-only", "--diff-filter=ACMRT", baseCommit, "--"]).split("\n")) {
+      if (line) paths.add(normalizeRepoPath(line));
+    }
+  } catch {
+    return [];
+  }
+  return [...paths].sort();
+}
+
+export function listChangedFilesInRange(repoRoot, start, end) {
+  const paths = new Set();
+  try {
+    assertLocalRef(repoRoot, start);
+    assertLocalRef(repoRoot, end);
+    for (const line of runGit(repoRoot, ["diff", "--name-only", "--diff-filter=ACMRT", start, end, "--"]).split("\n")) {
       if (line) paths.add(normalizeRepoPath(line));
     }
   } catch {
@@ -194,6 +233,16 @@ export function listChangedFilesAgainstBase(repoRoot, base) {
 
 function assertLocalRef(repoRoot, ref) {
   runGit(repoRoot, ["rev-parse", "--verify", "--quiet", ref]);
+}
+
+export function mergeBase(repoRoot, base, head = "HEAD") {
+  try {
+    assertLocalRef(repoRoot, base);
+    assertLocalRef(repoRoot, head);
+    return runGit(repoRoot, ["merge-base", base, head]);
+  } catch {
+    return null;
+  }
 }
 
 export function listCommitFiles(repoRoot, commit) {
@@ -225,6 +274,9 @@ function walk(repoRoot, current, paths) {
 export function readTextFile(repoRoot, filePath, review = {}) {
   if (review.mode === "commit" && review.commit) {
     return readTextFileAtCommit(repoRoot, filePath, review.commit);
+  }
+  if (review.mode === "range" && review.start) {
+    return readTextFileAtCommit(repoRoot, filePath, review.end ?? "HEAD");
   }
   const fullPath = resolveRepoFile(repoRoot, filePath);
   if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {

@@ -36,6 +36,18 @@ function revParse(repoRoot, ref) {
   }
 }
 
+function mergeBase(repoRoot, base, head = "HEAD") {
+  try {
+    return execFileSync("git", ["merge-base", base, head], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
 function getCurrentBranch(repoRoot) {
   try {
     return execFileSync("git", ["branch", "--show-current"], {
@@ -49,7 +61,7 @@ function getCurrentBranch(repoRoot) {
 }
 
 export function normalizeReviewTarget(repoRoot, input = {}) {
-  const mode = ["working", "base", "commit"].includes(input.mode) ? input.mode : "working";
+  const mode = ["working", "base", "commit", "range"].includes(input.mode) ? input.mode : "working";
   if (mode === "commit") {
     const commit = input.commit ?? "";
     const commitSha = input.commitSha ?? revParse(repoRoot, commit) ?? commit;
@@ -60,9 +72,23 @@ export function normalizeReviewTarget(repoRoot, input = {}) {
       reviewKey: `commit:${commitSha}`,
     };
   }
+  if (mode === "range") {
+    const start = input.start ?? "";
+    const end = input.end ?? "HEAD";
+    const startCommit = input.startCommit ?? revParse(repoRoot, start) ?? start;
+    const endCommit = input.endCommit ?? revParse(repoRoot, end) ?? end;
+    return {
+      mode,
+      start,
+      end,
+      startCommit,
+      endCommit,
+      reviewKey: `range:${startCommit ?? "unknown"}..${endCommit ?? "unknown"}`,
+    };
+  }
   if (mode === "base") {
     const base = input.base ?? "";
-    const baseCommit = input.baseCommit ?? revParse(repoRoot, base);
+    const baseCommit = input.baseCommit ?? mergeBase(repoRoot, base) ?? revParse(repoRoot, base);
     const headCommit = input.headCommit ?? getBaseCommit(repoRoot);
     return {
       mode,
@@ -103,6 +129,15 @@ function reviewTargetMatch(commentTarget, filterTarget) {
     return {
       matches: commentTarget.commitSha === filterTarget.commitSha || commentTarget.commit === filterTarget.commit,
       targetChanged: false,
+    };
+  }
+  if (filterTarget.mode === "range") {
+    const matches = commentTarget.startCommit === filterTarget.startCommit
+      || commentTarget.start === filterTarget.start;
+    const hasStableTarget = Boolean(commentTarget.reviewKey || commentTarget.startCommit || commentTarget.endCommit);
+    return {
+      matches,
+      targetChanged: matches && hasStableTarget,
     };
   }
   if (!commentTarget.branch || !filterTarget.branch || commentTarget.branch === filterTarget.branch) {
