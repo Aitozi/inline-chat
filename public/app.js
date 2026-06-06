@@ -951,6 +951,11 @@ function locateComment(comment) {
   );
   if (exact) return { lineNumber: exact.newLine };
   if (!comment.selectedText) return null;
+  const sameLineContainingSelection = lines.find((line) =>
+    line.newLine === comment.startLine
+    && line.content.includes(comment.selectedText)
+  );
+  if (sameLineContainingSelection) return { lineNumber: sameLineContainingSelection.newLine };
   const fuzzy = lines.find((line) => line.content === comment.selectedText);
   return fuzzy ? { lineNumber: fuzzy.newLine } : null;
 }
