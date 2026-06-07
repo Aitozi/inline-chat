@@ -325,6 +325,25 @@ const bindCodexResponse = await fetch(`http://127.0.0.1:${address.port}/api/sess
 const bindCodexPayload = await bindCodexResponse.json();
 assert.equal(bindCodexResponse.ok, true);
 assert.equal(bindCodexPayload.session.codex.threadId, "019e-test-thread");
+const createNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({
+    filePath: "sample.js",
+    startLine: 1,
+    sessionId: firstSession.id,
+    reviewTarget: firstSession.reviewTarget,
+    body: "New question should notify Codex.",
+    notifyCodex: true,
+  }),
+  headers: { "content-type": "application/json" },
+});
+const createNotifyPayload = await createNotifyResponse.json();
+assert.equal(createNotifyResponse.ok, true);
+assert.equal(createNotifyPayload.codexNotification.ok, true);
+assert.equal(codexNotifications.length, 1);
+assert.equal(codexNotifications[0].threadId, "019e-test-thread");
+assert.equal(codexNotifications[0].session.id, firstSession.id);
+assert.equal(codexNotifications[0].comment.id, createNotifyPayload.comment.id);
 const replyNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/${encodeURIComponent(firstSessionComment.id)}/reply?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
   body: JSON.stringify({ body: "Please ask Codex to handle this.", author: "user", notifyCodex: true }),
@@ -333,10 +352,10 @@ const replyNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/co
 const replyNotifyPayload = await replyNotifyResponse.json();
 assert.equal(replyNotifyResponse.ok, true);
 assert.equal(replyNotifyPayload.codexNotification.ok, true);
-assert.equal(codexNotifications.length, 1);
-assert.equal(codexNotifications[0].threadId, "019e-test-thread");
-assert.equal(codexNotifications[0].session.id, firstSession.id);
-assert.equal(codexNotifications[0].comment.id, firstSessionComment.id);
+assert.equal(codexNotifications.length, 2);
+assert.equal(codexNotifications[1].threadId, "019e-test-thread");
+assert.equal(codexNotifications[1].session.id, firstSession.id);
+assert.equal(codexNotifications[1].comment.id, firstSessionComment.id);
 const deleteSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(secondSession.id)}?repo=${encodeURIComponent(dir)}`, {
   method: "DELETE",
 });
@@ -358,7 +377,7 @@ assert.equal(listReviewSessions(dir).some((session) => session.legacy), true);
 const legacySessions = listReviewSessions(dir).filter((session) => session.legacy);
 assert.equal(new Set(legacySessions.map((session) => session.reviewTarget.reviewKey)).size, legacySessions.length);
 assert.equal(legacySessions.some((session) => session.title.includes("(base ")), true);
-assert.deepEqual(listComments(dir, { sessionId: firstSession.id }).map((item) => item.id), [firstSessionComment.id]);
+assert.deepEqual(listComments(dir, { sessionId: firstSession.id }).map((item) => item.id), [firstSessionComment.id, createNotifyPayload.comment.id]);
 const migratedSessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`);
 const migratedSessionsPayload = await migratedSessionsResponse.json();
 assert.equal(migratedSessionsPayload.sessions.some((session) => session.legacy), true);

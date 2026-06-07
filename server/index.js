@@ -197,7 +197,13 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
     const body = await readBody(request);
     if (body.sessionId) getReviewSession(repoRoot, body.sessionId);
     const comment = createComment(repoRoot, { ...body, author: "user" });
-    sendJson(response, 201, { comment });
+    const codexNotification = await notifyCodexForReply({
+      repoRoot,
+      comment,
+      notify: body.notifyCodex !== false,
+      codexNotifier,
+    });
+    sendJson(response, 201, { comment, codexNotification });
     return;
   }
 
