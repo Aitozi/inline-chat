@@ -228,7 +228,17 @@ const legacyChangedTargetComment = changedTargetComments.find((item) => item.id 
 assert.equal(changedTargetComment.targetChanged, true);
 assert.equal(legacyChangedTargetComment.targetChanged, false);
 
-const server = await startServer({ repoRoot: dir, port: 0 });
+const codexNotifications = [];
+const server = await startServer({
+  repoRoot: dir,
+  port: 0,
+  codexNotifier: {
+    async notifyCommentReply(payload) {
+      codexNotifications.push(payload);
+      return { ok: true, threadId: payload.threadId, turnId: "turn-test" };
+    },
+  },
+});
 const address = server.address();
 assert.equal(typeof address, "object");
 const repoResponse = await fetch(`http://127.0.0.1:${address.port}/api/repo`);
@@ -307,6 +317,26 @@ assert.equal(apiSessionPayload.session.title, "API working review");
 const sessionCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}&session=${encodeURIComponent(firstSession.id)}&mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const sessionCommentsPayload = await sessionCommentsResponse.json();
 assert.deepEqual(sessionCommentsPayload.comments.map((item) => item.id), [firstSessionComment.id]);
+const bindCodexResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(firstSession.id)}/codex?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({ threadId: "019e-test-thread", source: "smoke" }),
+  headers: { "content-type": "application/json" },
+});
+const bindCodexPayload = await bindCodexResponse.json();
+assert.equal(bindCodexResponse.ok, true);
+assert.equal(bindCodexPayload.session.codex.threadId, "019e-test-thread");
+const replyNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/${encodeURIComponent(firstSessionComment.id)}/reply?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({ body: "Please ask Codex to handle this.", author: "user", notifyCodex: true }),
+  headers: { "content-type": "application/json" },
+});
+const replyNotifyPayload = await replyNotifyResponse.json();
+assert.equal(replyNotifyResponse.ok, true);
+assert.equal(replyNotifyPayload.codexNotification.ok, true);
+assert.equal(codexNotifications.length, 1);
+assert.equal(codexNotifications[0].threadId, "019e-test-thread");
+assert.equal(codexNotifications[0].session.id, firstSession.id);
+assert.equal(codexNotifications[0].comment.id, firstSessionComment.id);
 const deleteSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(secondSession.id)}?repo=${encodeURIComponent(dir)}`, {
   method: "DELETE",
 });

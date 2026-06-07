@@ -93,6 +93,11 @@
           </label>
           <button id="refreshButton" type="button">Refresh</button>
           <button id="sessionsButton" type="button">Sessions</button>
+          <form id="codexThreadForm" class="codex-thread-form" hidden>
+            <input id="codexThreadInput" type="text" placeholder="Codex thread id" autocomplete="off" spellcheck="false" />
+            <button id="bindCodexThreadButton" type="submit">Bind</button>
+            <span id="codexThreadStatus" class="codex-thread-status"></span>
+          </form>
           <div class="comment-jump-controls" aria-label="Comment navigation">
             <button id="prevCommentButton" type="button" title="Previous comment">Prev comment</button>
             <button id="nextCommentButton" type="button" title="Next comment">Next comment</button>

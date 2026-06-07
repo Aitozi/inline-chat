@@ -60,6 +60,10 @@ const elements = {
   repoMeta: document.querySelector("#repoMeta"),
   refreshButton: document.querySelector("#refreshButton"),
   sessionsButton: document.querySelector("#sessionsButton"),
+  codexThreadForm: document.querySelector("#codexThreadForm"),
+  codexThreadInput: document.querySelector("#codexThreadInput"),
+  bindCodexThreadButton: document.querySelector("#bindCodexThreadButton"),
+  codexThreadStatus: document.querySelector("#codexThreadStatus"),
   prevCommentButton: document.querySelector("#prevCommentButton"),
   nextCommentButton: document.querySelector("#nextCommentButton"),
   openOnlyButton: document.querySelector("#openOnlyButton"),
@@ -301,6 +305,7 @@ function showRepoError(message) {
 }
 
 elements.refreshButton.addEventListener("click", () => refresh());
+elements.codexThreadForm.addEventListener("submit", bindCodexThread);
 elements.prevCommentButton.addEventListener("click", () => jumpComment("previous"));
 elements.nextCommentButton.addEventListener("click", () => jumpComment("next"));
 elements.toggleCommentsPanel.addEventListener("click", () => setCommentsCollapsed(!state.commentsCollapsed));
@@ -360,6 +365,7 @@ async function refresh(options = {}) {
   }
 
   renderRepo();
+  renderCodexThreadBinding();
   renderReviewControls();
   renderFiles();
   renderCommentsPanel();
@@ -476,12 +482,44 @@ function renderRepo() {
     el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
     el("span", { className: "branch-badge", title: `Current branch: ${branch}` }, branch),
     state.currentSession ? el("span", { className: "session-badge", title: `Session: ${state.currentSession.id}` }, state.currentSession.title) : undefined,
+    state.currentSession?.codex?.threadId ? el("span", { className: "session-badge", title: `Codex thread: ${state.currentSession.codex.threadId}` }, "Codex bound") : undefined,
     head ? el("span", { className: "repo-head" }, head) : undefined,
     el("span", { className: "repo-stats" },
       el("span", { className: "stat-add" }, `+${totals.additions}`),
       el("span", { className: "stat-delete" }, `-${totals.deletions}`),
     ),
   );
+}
+
+function renderCodexThreadBinding(message = "") {
+  elements.codexThreadForm.hidden = !state.currentSession;
+  if (!state.currentSession) return;
+  const threadId = state.currentSession.codex?.threadId ?? "";
+  if (document.activeElement !== elements.codexThreadInput) {
+    elements.codexThreadInput.value = threadId;
+  }
+  elements.codexThreadStatus.textContent = message || (threadId ? "Bound" : "Not bound");
+}
+
+async function bindCodexThread(event) {
+  event.preventDefault();
+  if (!state.currentSession) return;
+  const threadId = elements.codexThreadInput.value.trim();
+  elements.bindCodexThreadButton.disabled = true;
+  renderCodexThreadBinding("Saving...");
+  try {
+    const payload = await postJson(`/api/sessions/${encodeURIComponent(state.currentSession.id)}/codex`, {
+      threadId,
+      source: "manual",
+    });
+    state.currentSession = payload.session;
+    renderRepo();
+    renderCodexThreadBinding(threadId ? "Bound" : "Cleared");
+  } catch (error) {
+    renderCodexThreadBinding(error.message);
+  } finally {
+    elements.bindCodexThreadButton.disabled = false;
+  }
 }
 
 function diffTotals() {
@@ -1454,8 +1492,17 @@ function renderReplyForm(comment) {
     event.preventDefault();
     const body = new FormData(form).get("body").trim();
     if (!body) return;
-    await postJson(`/api/comments/${encodeURIComponent(comment.id)}/reply`, { body, author: "user" });
+    const payload = await postJson(`/api/comments/${encodeURIComponent(comment.id)}/reply`, {
+      body,
+      author: "user",
+      notifyCodex: Boolean(state.currentSession?.codex?.threadId),
+    });
     await refresh({ preserveScroll: true });
+    if (payload.codexNotification?.error) {
+      renderCodexThreadBinding(`Codex: ${payload.codexNotification.error}`);
+    } else if (payload.codexNotification?.ok) {
+      renderCodexThreadBinding("Turn sent");
+    }
   });
   return form;
 }
