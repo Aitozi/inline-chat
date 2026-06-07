@@ -139,7 +139,9 @@ body {
   border-radius: 6px;
   box-shadow: var(--shadow);
   margin-top: 16px;
+  max-height: min(52vh, 420px);
   padding: 16px;
+  position: relative;
 }
 
 .session-picker-header {
@@ -157,22 +159,42 @@ body {
 
 .new-session-controls {
   align-items: end;
-  border-bottom: 1px solid var(--panel-border);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-  padding-bottom: 12px;
+  background: #ffffff;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(140, 149, 159, 0.2);
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(130px, 150px) minmax(160px, 1fr) max-content;
+  padding: 12px;
+  position: absolute;
+  right: 16px;
+  top: 52px;
+  width: min(680px, calc(100% - 32px));
+  z-index: 20;
+}
+
+.new-session-controls .control,
+.new-session-controls input,
+.new-session-controls select {
+  max-width: none;
+  min-width: 0;
+  width: 100%;
 }
 
 .new-session-actions {
   display: flex;
   gap: 8px;
+  grid-column: 3;
+  white-space: nowrap;
 }
 
 .session-list {
   display: grid;
   gap: 10px;
+  max-height: calc(min(52vh, 420px) - 60px);
+  overflow: auto;
+  padding-right: 2px;
 }
 
 .session-card {
@@ -335,8 +357,18 @@ button.danger:hover {
 }
 
 .repo-head,
+.review-base-summary,
 .repo-stats {
   flex: 0 0 auto;
+}
+
+.review-base-summary {
+  color: var(--text);
+  font-weight: 600;
+  max-width: min(420px, 24vw);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .repo-stats {
@@ -357,6 +389,28 @@ button.danger:hover {
   align-items: center;
   display: flex;
   gap: 4px;
+}
+
+.codex-thread-form {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+  min-width: 260px;
+}
+
+.codex-thread-form input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  min-width: 0;
+  width: 180px;
+}
+
+.codex-thread-status {
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .comment-jump-controls button {
@@ -1322,6 +1376,10 @@ button:focus {
   opacity: 0.88;
 }
 
+.comment-card.is-outdated-collapsed .comment-card-header {
+  border-bottom: 0;
+}
+
 .comment-card.is-out-of-scope {
   border-color: #d8dee4;
 }
@@ -1355,6 +1413,7 @@ button:focus {
 }
 
 .comment-badges {
+  align-items: center;
   display: flex;
   flex: 0 0 auto;
   gap: 6px;
@@ -1391,6 +1450,15 @@ button:focus {
 
 .comment-status.other {
   background: #8250df;
+}
+
+.comment-collapse-toggle {
+  background: #ffffff;
+  border-color: var(--panel-border);
+  color: var(--text);
+  font-size: 11px;
+  min-height: 22px;
+  padding: 0 8px;
 }
 
 .thread {

@@ -1,7 +1,7 @@
 const pageParams = new URLSearchParams(window.location.search);
 const repoParam = pageParams.get("repo") ?? "";
 const sessionParam = pageParams.get("session") ?? "";
-const storagePrefix = `inline-chat.${repoParam || "default"}.review`;
+let storagePrefix = `inline-chat.${repoParam || "default"}.review`;
 const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
 
 const state = {
@@ -17,6 +17,7 @@ const state = {
   fileSearch: "",
   comments: [],
   currentReviewTarget: null,
+  currentReviewSummary: null,
   showStatus: "open",
   commentsCollapsed: localStorage.getItem(`${storagePrefix}.commentsCollapsed`) === "true",
   review: {
@@ -28,6 +29,7 @@ const state = {
   collapsedDiffFiles: new Set(),
   expandedDiffFiles: new Set(),
   reviewedFiles: new Set(),
+  expandedOutdatedComments: new Set(),
   expandedFolds: new Set(),
   loadingFolds: new Set(),
   foldErrors: new Map(),
@@ -60,6 +62,10 @@ const elements = {
   repoMeta: document.querySelector("#repoMeta"),
   refreshButton: document.querySelector("#refreshButton"),
   sessionsButton: document.querySelector("#sessionsButton"),
+  codexThreadForm: document.querySelector("#codexThreadForm"),
+  codexThreadInput: document.querySelector("#codexThreadInput"),
+  bindCodexThreadButton: document.querySelector("#bindCodexThreadButton"),
+  codexThreadStatus: document.querySelector("#codexThreadStatus"),
   prevCommentButton: document.querySelector("#prevCommentButton"),
   nextCommentButton: document.querySelector("#nextCommentButton"),
   openOnlyButton: document.querySelector("#openOnlyButton"),
@@ -92,7 +98,23 @@ if (!state.repoParam) {
   await startReview();
 }
 
+function setRouteState({ repo = state.repoParam, session = state.sessionParam } = {}) {
+  state.repoParam = repo;
+  state.sessionParam = session;
+  storagePrefix = `inline-chat.${state.repoParam || "default"}.review`;
+}
+
+function pushRouteUrl() {
+  const url = new URL(window.location.href);
+  if (state.repoParam) url.searchParams.set("repo", state.repoParam);
+  else url.searchParams.delete("repo");
+  if (state.sessionParam) url.searchParams.set("session", state.sessionParam);
+  else url.searchParams.delete("session");
+  window.history.pushState({}, "", url.toString());
+}
+
 function showRepoLauncher() {
+  state.currentSession = null;
   elements.appShell.hidden = true;
   elements.repoLauncher.hidden = false;
   elements.repoForm.hidden = false;
@@ -103,6 +125,7 @@ function showRepoLauncher() {
 }
 
 async function showSessionPicker() {
+  state.currentSession = null;
   elements.appShell.hidden = true;
   elements.repoLauncher.hidden = false;
   elements.repoForm.hidden = true;
@@ -139,9 +162,9 @@ elements.repoForm.addEventListener("submit", async (event) => {
   try {
     const payload = await getJson(`/api/resolve-repo?repo=${encodeURIComponent(input)}`);
     localStorage.setItem("inline-chat.lastRepo", payload.repoRoot);
-    const url = new URL(window.location.href);
-    url.searchParams.set("repo", payload.repoRoot);
-    window.location.href = url.toString();
+    setRouteState({ repo: payload.repoRoot, session: "" });
+    pushRouteUrl();
+    await showSessionPicker();
   } catch (error) {
     showRepoError(error.message);
   }
@@ -195,7 +218,8 @@ function renderNewSessionControls() {
 
 function setNewSessionControlsExpanded(expanded) {
   elements.newSessionControls.hidden = !expanded;
-  elements.newSessionButton.hidden = expanded;
+  elements.newSessionButton.classList.toggle("is-active", expanded);
+  elements.newSessionButton.setAttribute("aria-expanded", expanded ? "true" : "false");
   if (expanded) renderNewSessionControls();
 }
 
@@ -223,6 +247,10 @@ function renderSessionCard(session) {
   ];
   const baseCommitLine = formatBaseCommitSummary(session);
   if (baseCommitLine) details.push(el("p", { className: "session-meta" }, baseCommitLine));
+  const sourceCommitLine = formatSourceCommitSummary(session);
+  if (sourceCommitLine) details.push(el("p", { className: "session-meta" }, sourceCommitLine));
+  const commitLine = formatCommitSummary(session);
+  if (commitLine) details.push(el("p", { className: "session-meta" }, commitLine));
   details.push(el("p", { className: "session-counts" }, `${session.comments?.open ?? 0} open / ${session.comments?.total ?? 0} total comments`));
   card.append(
     el("div", { className: "session-card-main" }, ...details),
@@ -239,11 +267,10 @@ async function deleteSession(session) {
   renderSessionPicker();
 }
 
-function openSession(sessionId) {
-  const url = new URL(window.location.href);
-  url.searchParams.set("repo", state.repoParam);
-  url.searchParams.set("session", sessionId);
-  window.location.href = url.toString();
+async function openSession(sessionId) {
+  setRouteState({ session: sessionId });
+  pushRouteUrl();
+  await startReview();
 }
 
 function reviewStateFromTarget(target) {
@@ -268,12 +295,22 @@ function formatBaseCommitSummary(session) {
   return `Base commit: ${session.baseCommitSummary.shortSha} ${session.baseCommitSummary.subject}`;
 }
 
+function formatSourceCommitSummary(session) {
+  if (!session.headCommitSummary?.subject) return "";
+  return `Source commit: ${session.headCommitSummary.shortSha} ${session.headCommitSummary.subject}`;
+}
+
+function formatCommitSummary(session) {
+  if (session.reviewTarget?.mode !== "commit" || !session.commitSummary?.subject) return "";
+  return `Commit: ${session.commitSummary.shortSha} ${session.commitSummary.subject}`;
+}
+
 function shortSha(value) {
   return value ? String(value).slice(0, 8) : "unknown";
 }
 
 elements.newSessionButton.addEventListener("click", async () => {
-  setNewSessionControlsExpanded(true);
+  setNewSessionControlsExpanded(elements.newSessionControls.hidden);
 });
 elements.cancelNewSessionButton.addEventListener("click", () => {
   setNewSessionControlsExpanded(false);
@@ -281,18 +318,42 @@ elements.cancelNewSessionButton.addEventListener("click", () => {
 elements.newSessionMode.addEventListener("change", renderNewSessionControls);
 elements.createSessionButton.addEventListener("click", async () => {
   const payload = await postJson("/api/sessions", { reviewTarget: newSessionReviewTarget() });
-  openSession(payload.session.id);
+  await openSession(payload.session.id);
 });
-elements.sessionsButton.addEventListener("click", () => {
-  const url = new URL(window.location.href);
-  url.searchParams.delete("session");
-  window.location.href = url.toString();
+elements.sessionsButton.addEventListener("click", async () => {
+  setRouteState({ session: "" });
+  pushRouteUrl();
+  await showSessionPicker();
 });
 elements.changeRepoButton.addEventListener("click", () => {
-  const url = new URL(window.location.href);
-  url.searchParams.delete("repo");
-  url.searchParams.delete("session");
-  window.location.href = url.toString();
+  setRouteState({ repo: "", session: "" });
+  pushRouteUrl();
+  showRepoLauncher();
+});
+
+window.addEventListener("popstate", () => {
+  const params = new URLSearchParams(window.location.search);
+  setRouteState({
+    repo: params.get("repo") ?? "",
+    session: params.get("session") ?? "",
+  });
+  if (!state.repoParam) {
+    showRepoLauncher();
+  } else if (!state.sessionParam) {
+    showSessionPicker();
+  } else {
+    startReview();
+  }
+});
+document.addEventListener("click", (event) => {
+  if (elements.newSessionControls.hidden) return;
+  if (elements.newSessionControls.contains(event.target) || elements.newSessionButton.contains(event.target)) return;
+  setNewSessionControlsExpanded(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !elements.newSessionControls.hidden) {
+    setNewSessionControlsExpanded(false);
+  }
 });
 
 function showRepoError(message) {
@@ -301,6 +362,7 @@ function showRepoError(message) {
 }
 
 elements.refreshButton.addEventListener("click", () => refresh());
+elements.codexThreadForm.addEventListener("submit", bindCodexThread);
 elements.prevCommentButton.addEventListener("click", () => jumpComment("previous"));
 elements.nextCommentButton.addEventListener("click", () => jumpComment("next"));
 elements.toggleCommentsPanel.addEventListener("click", () => setCommentsCollapsed(!state.commentsCollapsed));
@@ -345,6 +407,7 @@ async function refresh(options = {}) {
   const diff = await getJson(`/api/review-diff?${reviewRequestParams()}`);
   state.diffFiles = diff.files;
   state.currentReviewTarget = diff.review;
+  state.currentReviewSummary = diff.summary ?? null;
   loadReviewedFiles();
   const [currentComments, allComments] = await Promise.all([
     getJson(`/api/comments?${commentParams()}`),
@@ -360,6 +423,7 @@ async function refresh(options = {}) {
   }
 
   renderRepo();
+  renderCodexThreadBinding();
   renderReviewControls();
   renderFiles();
   renderCommentsPanel();
@@ -471,17 +535,61 @@ function setCommentsCollapsed(collapsed) {
 function renderRepo() {
   const branch = state.repo.branch ?? "unknown";
   const head = state.repo.head ? `@ ${state.repo.head}` : "";
+  const baseSummary = currentBaseCommitSummary();
   const totals = diffTotals();
   elements.repoMeta.replaceChildren(
     el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
     el("span", { className: "branch-badge", title: `Current branch: ${branch}` }, branch),
     state.currentSession ? el("span", { className: "session-badge", title: `Session: ${state.currentSession.id}` }, state.currentSession.title) : undefined,
+    state.currentSession?.codex?.threadId ? el("span", { className: "session-badge", title: `Codex thread: ${state.currentSession.codex.threadId}` }, "Codex bound") : undefined,
+    baseSummary ? el("span", {
+      className: "review-base-summary",
+      title: `Base commit: ${baseSummary.sha} ${baseSummary.subject}`,
+    }, `Base ${baseSummary.shortSha} ${baseSummary.subject}`) : undefined,
     head ? el("span", { className: "repo-head" }, head) : undefined,
     el("span", { className: "repo-stats" },
       el("span", { className: "stat-add" }, `+${totals.additions}`),
       el("span", { className: "stat-delete" }, `-${totals.deletions}`),
     ),
   );
+}
+
+function renderCodexThreadBinding(message = "") {
+  elements.codexThreadForm.hidden = !state.currentSession;
+  if (!state.currentSession) return;
+  const threadId = state.currentSession.codex?.threadId ?? "";
+  if (document.activeElement !== elements.codexThreadInput) {
+    elements.codexThreadInput.value = threadId;
+  }
+  elements.codexThreadStatus.textContent = message || (threadId ? "Bound" : "Not bound");
+}
+
+async function bindCodexThread(event) {
+  event.preventDefault();
+  if (!state.currentSession) return;
+  const threadId = elements.codexThreadInput.value.trim();
+  elements.bindCodexThreadButton.disabled = true;
+  renderCodexThreadBinding("Saving...");
+  try {
+    const payload = await postJson(`/api/sessions/${encodeURIComponent(state.currentSession.id)}/codex`, {
+      threadId,
+      source: "manual",
+    });
+    state.currentSession = payload.session;
+    renderRepo();
+    renderCodexThreadBinding(threadId ? "Bound" : "Cleared");
+  } catch (error) {
+    renderCodexThreadBinding(error.message);
+  } finally {
+    elements.bindCodexThreadButton.disabled = false;
+  }
+}
+
+function currentBaseCommitSummary() {
+  if (state.currentReviewTarget?.mode !== "base") return null;
+  return state.currentReviewSummary?.baseCommitSummary
+    ?? state.currentSession?.baseCommitSummary
+    ?? null;
 }
 
 function diffTotals() {
@@ -1180,8 +1288,9 @@ function renderCommentsPanel() {
 }
 
 function renderCommentCard(comment, options = {}) {
+  const isOutdatedCollapsed = comment.outdated && !options.compact && !state.expandedOutdatedComments.has(comment.id);
   const card = el("article", {
-    className: `comment-card${comment.status === "resolved" ? " is-resolved" : ""}${comment.outdated ? " is-outdated" : ""}${comment.outOfScope ? " is-out-of-scope" : ""}${comment.id === state.activeCommentId ? " is-active-comment" : ""}`,
+    className: `comment-card${comment.status === "resolved" ? " is-resolved" : ""}${comment.outdated ? " is-outdated" : ""}${isOutdatedCollapsed ? " is-outdated-collapsed" : ""}${comment.outOfScope ? " is-out-of-scope" : ""}${comment.id === state.activeCommentId ? " is-active-comment" : ""}`,
     "data-comment-id": comment.id,
   });
   const locationLine = comment.currentStartLine ?? comment.startLine;
@@ -1193,17 +1302,33 @@ function renderCommentCard(comment, options = {}) {
   location.addEventListener("click", () => {
     if (!comment.outOfScope && (!comment.outdated || comment.currentStartLine)) scrollToLine(comment.filePath, locationLine);
   });
+  const badges = el("div", { className: "comment-badges" },
+    el("span", { className: `comment-intent ${comment.intent === "task" ? "task" : "question"}` }, comment.intent === "task" ? "task" : "question"),
+    comment.outOfScope ? el("span", { className: "comment-status other" }, "other review") : undefined,
+    comment.outdated ? el("span", { className: "comment-status outdated" }, "outdated") : undefined,
+    el("span", { className: `comment-status ${comment.status}` }, comment.status),
+  );
+  if (comment.outdated && !options.compact) {
+    const toggleButton = el(
+      "button",
+      { className: "comment-collapse-toggle", type: "button", "aria-expanded": isOutdatedCollapsed ? "false" : "true" },
+      isOutdatedCollapsed ? "Show" : "Hide",
+    );
+    toggleButton.addEventListener("click", () => {
+      if (isOutdatedCollapsed) state.expandedOutdatedComments.add(comment.id);
+      else state.expandedOutdatedComments.delete(comment.id);
+      renderCommentsPanel();
+    });
+    badges.append(toggleButton);
+  }
   card.append(
     el("div", { className: "comment-card-header" },
       location,
-      el("div", { className: "comment-badges" },
-        el("span", { className: `comment-intent ${comment.intent === "task" ? "task" : "question"}` }, comment.intent === "task" ? "task" : "question"),
-        comment.outOfScope ? el("span", { className: "comment-status other" }, "other review") : undefined,
-        comment.outdated ? el("span", { className: "comment-status outdated" }, "outdated") : undefined,
-        el("span", { className: `comment-status ${comment.status}` }, comment.status),
-      ),
+      badges,
     ),
   );
+
+  if (isOutdatedCollapsed) return card;
 
   const thread = el("div", { className: "thread" });
   for (const message of comment.thread) {
@@ -1454,8 +1579,17 @@ function renderReplyForm(comment) {
     event.preventDefault();
     const body = new FormData(form).get("body").trim();
     if (!body) return;
-    await postJson(`/api/comments/${encodeURIComponent(comment.id)}/reply`, { body, author: "user" });
+    const payload = await postJson(`/api/comments/${encodeURIComponent(comment.id)}/reply`, {
+      body,
+      author: "user",
+      notifyCodex: Boolean(state.currentSession?.codex?.threadId),
+    });
     await refresh({ preserveScroll: true });
+    if (payload.codexNotification?.error) {
+      renderCodexThreadBinding(`Codex: ${payload.codexNotification.error}`);
+    } else if (payload.codexNotification?.ok) {
+      renderCodexThreadBinding("Turn sent");
+    }
   });
   return form;
 }

@@ -20,10 +20,16 @@ import {
   getReviewSession,
   listReviewSessions,
   migrateLegacyCommentsToSessions,
+  updateReviewSession,
 } from "../src/sessions.js";
+import {
+  createCodexNotifier,
+  normalizeCodexThreadId,
+} from "../src/codex-notifier.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
+const defaultCodexNotifier = createCodexNotifier();
 
 const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
@@ -33,11 +39,11 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
 };
 
-export async function startServer({ repoRoot, port }) {
+export async function startServer({ repoRoot, port, codexNotifier = defaultCodexNotifier }) {
   const defaultRepoRoot = resolveRepoRoot(repoRoot ?? ".");
   const server = http.createServer(async (request, response) => {
     try {
-      await routeRequest({ request, response, defaultRepoRoot });
+      await routeRequest({ request, response, defaultRepoRoot, codexNotifier });
     } catch (error) {
       sendJson(response, error.statusCode ?? 500, { error: error.message });
     }
@@ -50,11 +56,11 @@ export async function startServer({ repoRoot, port }) {
   return server;
 }
 
-async function routeRequest({ request, response, defaultRepoRoot }) {
+async function routeRequest({ request, response, defaultRepoRoot, codexNotifier }) {
   const url = new URL(request.url, "http://localhost");
   if (url.pathname.startsWith("/api/")) {
     const repoRoot = resolveRequestRepoRoot(url, defaultRepoRoot);
-    await routeApi({ request, response, repoRoot, url });
+    await routeApi({ request, response, repoRoot, url, codexNotifier });
     return;
   }
   serveStatic(response, url.pathname);
@@ -65,7 +71,7 @@ function resolveRequestRepoRoot(url, defaultRepoRoot) {
   return repo ? resolveRepoRoot(repo) : defaultRepoRoot;
 }
 
-async function routeApi({ request, response, repoRoot, url }) {
+async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
   if (request.method === "GET" && url.pathname === "/api/resolve-repo") {
     const input = url.searchParams.get("repo");
     if (!input) return sendJson(response, 400, { error: "Missing repo path." });
@@ -99,6 +105,26 @@ async function routeApi({ request, response, repoRoot, url }) {
   if (request.method === "DELETE" && sessionMatch) {
     const session = deleteReviewSession(repoRoot, decodeURIComponent(sessionMatch[1]));
     sendJson(response, 200, { deleted: true, session: enrichSession(repoRoot, session) });
+    return;
+  }
+
+  const sessionCodexMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/codex$/);
+  if ((request.method === "PATCH" || request.method === "POST") && sessionCodexMatch) {
+    const body = await readBody(request);
+    const threadId = normalizeCodexThreadId(body.threadId);
+    const sessionId = decodeURIComponent(sessionCodexMatch[1]);
+    const existing = getReviewSession(repoRoot, sessionId);
+    const session = updateReviewSession(repoRoot, sessionId, {
+      codex: threadId
+        ? {
+          ...(existing.codex ?? {}),
+          threadId,
+          source: body.source ?? "manual",
+          attachedAt: new Date().toISOString(),
+        }
+        : null,
+    });
+    sendJson(response, 200, { session: enrichSession(repoRoot, session) });
     return;
   }
 
@@ -137,7 +163,12 @@ async function routeApi({ request, response, repoRoot, url }) {
 
   if (request.method === "GET" && url.pathname === "/api/review-diff") {
     const review = readReviewTarget(repoRoot, url);
-    sendJson(response, 200, { files: getReviewDiff(repoRoot, review), review: normalizeReviewTarget(repoRoot, review) });
+    const reviewTarget = normalizeReviewTarget(repoRoot, review);
+    sendJson(response, 200, {
+      files: getReviewDiff(repoRoot, review),
+      review: reviewTarget,
+      summary: reviewSummary(repoRoot, reviewTarget),
+    });
     return;
   }
 
@@ -182,7 +213,13 @@ async function routeApi({ request, response, repoRoot, url }) {
       body: body.body,
       author: body.author ?? "codex",
     });
-    sendJson(response, 200, { comment });
+    const codexNotification = await notifyCodexForReply({
+      repoRoot,
+      comment,
+      notify: body.notifyCodex !== false,
+      codexNotifier,
+    });
+    sendJson(response, 200, { comment, codexNotification });
     return;
   }
 
@@ -214,6 +251,30 @@ async function routeApi({ request, response, repoRoot, url }) {
   sendJson(response, 404, { error: "Not found." });
 }
 
+async function notifyCodexForReply({ repoRoot, comment, notify, codexNotifier }) {
+  if (!notify || comment.thread.at(-1)?.author !== "user" || !comment.sessionId) {
+    return { ok: false, skipped: true };
+  }
+  const session = getReviewSession(repoRoot, comment.sessionId);
+  const threadId = normalizeCodexThreadId(session.codex?.threadId);
+  if (!threadId) return { ok: false, skipped: true };
+  try {
+    return await codexNotifier.notifyCommentReply({
+      threadId,
+      repoRoot,
+      session,
+      comment,
+    });
+  } catch (error) {
+    console.warn(`[inline-chat] Failed to notify Codex thread ${threadId}: ${error.message}`);
+    return {
+      ok: false,
+      threadId,
+      error: error.message,
+    };
+  }
+}
+
 function readReviewTarget(repoRoot, url) {
   const sessionId = url.searchParams.get("session");
   if (sessionId) return assertSupportedReviewTarget(getReviewSession(repoRoot, sessionId).reviewTarget);
@@ -239,17 +300,32 @@ function assertRequestedReviewMode(input = {}) {
 
 function enrichSession(repoRoot, session) {
   const comments = listComments(repoRoot, { sessionId: session.id });
-  const baseCommitSummary = session.reviewTarget.mode === "base"
-    ? getCommitSummary(repoRoot, session.reviewTarget.baseCommit)
-    : null;
+  const summary = reviewSummary(repoRoot, session.reviewTarget);
   return {
     ...session,
-    baseCommitSummary,
+    ...summary,
     comments: {
       total: comments.length,
       open: comments.filter((comment) => comment.status === "open").length,
       resolved: comments.filter((comment) => comment.status === "resolved").length,
     },
+  };
+}
+
+function reviewSummary(repoRoot, reviewTarget) {
+  const baseCommitSummary = reviewTarget.mode === "base"
+    ? getCommitSummary(repoRoot, reviewTarget.baseCommit)
+    : null;
+  const commitSummary = reviewTarget.mode === "commit"
+    ? getCommitSummary(repoRoot, reviewTarget.commitSha || reviewTarget.commit)
+    : null;
+  const headCommitSummary = reviewTarget.headCommit
+    ? getCommitSummary(repoRoot, reviewTarget.headCommit)
+    : null;
+  return {
+    baseCommitSummary,
+    commitSummary,
+    headCommitSummary,
   };
 }
 

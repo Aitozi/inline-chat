@@ -228,7 +228,17 @@ const legacyChangedTargetComment = changedTargetComments.find((item) => item.id 
 assert.equal(changedTargetComment.targetChanged, true);
 assert.equal(legacyChangedTargetComment.targetChanged, false);
 
-const server = await startServer({ repoRoot: dir, port: 0 });
+const codexNotifications = [];
+const server = await startServer({
+  repoRoot: dir,
+  port: 0,
+  codexNotifier: {
+    async notifyCommentReply(payload) {
+      codexNotifications.push(payload);
+      return { ok: true, threadId: payload.threadId, turnId: "turn-test" };
+    },
+  },
+});
 const address = server.address();
 assert.equal(typeof address, "object");
 const repoResponse = await fetch(`http://127.0.0.1:${address.port}/api/repo`);
@@ -251,6 +261,9 @@ const rangeDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/revi
 const rangeDiffPayload = await rangeDiffResponse.json();
 assert.equal(rangeDiffResponse.status, 400);
 assert.equal(rangeDiffPayload.error, "Unsupported review mode: range");
+const baseDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?mode=base&base=${encodeURIComponent(defaultBranch)}`);
+const baseDiffPayload = await baseDiffResponse.json();
+assert.equal(baseDiffPayload.summary.baseCommitSummary.subject, "Update sample");
 const commentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const commentsPayload = await commentsResponse.json();
 assert.deepEqual(new Set(commentsPayload.comments.map((item) => item.id)), new Set([comment.id, legacyTargetComment.id]));
@@ -277,6 +290,10 @@ const secondSession = createReviewSession(dir, {
 });
 assert.equal(getReviewSession(dir, firstSession.id).title, "First base review");
 assert.deepEqual(new Set(listReviewSessions(dir).map((session) => session.id)), new Set([firstSession.id, secondSession.id]));
+const commitSession = createReviewSession(dir, {
+  reviewTarget: normalizeReviewTarget(dir, { mode: "commit", commit: initialCommit }),
+  title: "Initial commit review",
+});
 const firstSessionComment = createComment(dir, {
   filePath: "sample.js",
   startLine: 1,
@@ -297,6 +314,8 @@ const sessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessi
 const sessionsPayload = await sessionsResponse.json();
 assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).comments.open, 1);
 assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).baseCommitSummary.subject, "Update sample");
+assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).headCommitSummary.subject, "Update sample");
+assert.equal(sessionsPayload.sessions.find((session) => session.id === commitSession.id).commitSummary.subject, "Add sample");
 const apiSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
   body: JSON.stringify({ reviewTarget: { mode: "working" }, title: "API working review" }),
@@ -307,6 +326,26 @@ assert.equal(apiSessionPayload.session.title, "API working review");
 const sessionCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}&session=${encodeURIComponent(firstSession.id)}&mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const sessionCommentsPayload = await sessionCommentsResponse.json();
 assert.deepEqual(sessionCommentsPayload.comments.map((item) => item.id), [firstSessionComment.id]);
+const bindCodexResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(firstSession.id)}/codex?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({ threadId: "019e-test-thread", source: "smoke" }),
+  headers: { "content-type": "application/json" },
+});
+const bindCodexPayload = await bindCodexResponse.json();
+assert.equal(bindCodexResponse.ok, true);
+assert.equal(bindCodexPayload.session.codex.threadId, "019e-test-thread");
+const replyNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/${encodeURIComponent(firstSessionComment.id)}/reply?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({ body: "Please ask Codex to handle this.", author: "user", notifyCodex: true }),
+  headers: { "content-type": "application/json" },
+});
+const replyNotifyPayload = await replyNotifyResponse.json();
+assert.equal(replyNotifyResponse.ok, true);
+assert.equal(replyNotifyPayload.codexNotification.ok, true);
+assert.equal(codexNotifications.length, 1);
+assert.equal(codexNotifications[0].threadId, "019e-test-thread");
+assert.equal(codexNotifications[0].session.id, firstSession.id);
+assert.equal(codexNotifications[0].comment.id, firstSessionComment.id);
 const deleteSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(secondSession.id)}?repo=${encodeURIComponent(dir)}`, {
   method: "DELETE",
 });
