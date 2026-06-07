@@ -66,44 +66,53 @@
 
     <div id="appShell" class="app-shell">
       <header class="topbar">
-        <div>
+        <div class="topbar-identity">
           <h1 class="brand-title">
             <img class="brand-icon" src="/icon.svg" alt="" aria-hidden="true" />
             <span>inline-chat</span>
           </h1>
           <p id="repoMeta">Loading repository...</p>
         </div>
-        <div class="toolbar">
-          <label class="control">
-            <span>Review</span>
-            <select id="reviewMode">
-              <option value="working">Working tree</option>
-              <option value="base">Against base</option>
-              <option value="commit">Commit</option>
-            </select>
-          </label>
-          <label class="control branch-control" id="baseControl">
-            <span>Base</span>
-            <input id="baseRef" type="search" placeholder="Search branch..." autocomplete="off" />
-            <div id="baseResults" class="branch-results" hidden></div>
-          </label>
-          <label class="control" id="commitControl">
-            <span>Commit</span>
-            <select id="commitRef"></select>
-          </label>
-          <button id="refreshButton" type="button">Refresh</button>
-          <button id="sessionsButton" type="button">Sessions</button>
-          <form id="codexThreadForm" class="codex-thread-form" hidden>
-            <input id="codexThreadInput" type="text" placeholder="Codex thread id" autocomplete="off" spellcheck="false" />
+        <div class="toolbar" aria-label="Review controls">
+          <div class="toolbar-group review-group">
+            <label class="control">
+              <span>Review</span>
+              <select id="reviewMode">
+                <option value="working">Working tree</option>
+                <option value="base">Against base</option>
+                <option value="commit">Commit</option>
+              </select>
+            </label>
+            <label class="control branch-control" id="baseControl">
+              <span>Base</span>
+              <input id="baseRef" type="search" placeholder="Search branch..." autocomplete="off" />
+              <div id="baseResults" class="branch-results" hidden></div>
+            </label>
+            <label class="control" id="commitControl">
+              <span>Commit</span>
+              <select id="commitRef"></select>
+            </label>
+            <button id="refreshButton" type="button">Refresh</button>
+            <button id="sessionsButton" type="button">Sessions</button>
+          </div>
+          <form id="codexThreadForm" class="toolbar-group codex-thread-form" hidden>
+            <label class="control codex-thread-control">
+              <span>Codex Thread</span>
+              <input id="codexThreadInput" type="text" placeholder="thread id" autocomplete="off" spellcheck="false" />
+            </label>
             <button id="bindCodexThreadButton" type="submit">Bind</button>
             <span id="codexThreadStatus" class="codex-thread-status"></span>
           </form>
-          <div class="comment-jump-controls" aria-label="Comment navigation">
-            <button id="prevCommentButton" type="button" title="Previous comment">Prev comment</button>
-            <button id="nextCommentButton" type="button" title="Next comment">Next comment</button>
+          <div class="toolbar-group comment-tools">
+            <div class="comment-jump-controls" aria-label="Comment navigation">
+              <button id="prevCommentButton" type="button" title="Previous comment">Prev</button>
+              <button id="nextCommentButton" type="button" title="Next comment">Next</button>
+            </div>
+            <div class="comment-filter-controls" aria-label="Comment filter">
+              <button id="openOnlyButton" type="button" class="is-active" title="Show unresolved comments">Unresolved</button>
+              <button id="allCommentsButton" type="button" title="Show all comments">All</button>
+            </div>
           </div>
-          <button id="openOnlyButton" type="button" class="is-active" title="Show unresolved comments">Unresolved</button>
-          <button id="allCommentsButton" type="button" title="Show all comments">All comments</button>
         </div>
       </header>
 

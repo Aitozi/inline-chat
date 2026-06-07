@@ -1,6 +1,7 @@
 const pageParams = new URLSearchParams(window.location.search);
 const repoParam = pageParams.get("repo") ?? "";
 const sessionParam = pageParams.get("session") ?? "";
+const codexThreadParam = pageParams.get("codexThread") ?? pageParams.get("threadId") ?? "";
 const storagePrefix = `inline-chat.${repoParam || "default"}.review`;
 const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
 const CODEX_REPLY_POLL_INTERVAL_MS = 2000;
@@ -9,6 +10,7 @@ const CODEX_REPLY_POLL_ATTEMPTS = 45;
 const state = {
   repoParam,
   sessionParam,
+  codexThreadParam,
   repo: null,
   currentSession: null,
   sessions: [],
@@ -132,6 +134,7 @@ async function startReview() {
   if (state.sessionParam) {
     const payload = await getJson(`/api/sessions/${encodeURIComponent(state.sessionParam)}`);
     state.currentSession = payload.session;
+    await bindCodexThreadFromUrl();
     state.review = reviewStateFromTarget(payload.session.reviewTarget);
   }
   await refresh();
@@ -289,7 +292,7 @@ elements.cancelNewSessionButton.addEventListener("click", () => {
 });
 elements.newSessionMode.addEventListener("change", renderNewSessionControls);
 elements.createSessionButton.addEventListener("click", async () => {
-  const payload = await postJson("/api/sessions", { reviewTarget: newSessionReviewTarget() });
+  const payload = await postJson("/api/sessions", newSessionPayload());
   openSession(payload.session.id);
 });
 elements.sessionsButton.addEventListener("click", () => {
@@ -511,12 +514,22 @@ async function bindCodexThread(event) {
   event.preventDefault();
   if (!state.currentSession) return;
   const threadId = elements.codexThreadInput.value.trim();
+  await bindCodexThreadValue(threadId, "manual");
+}
+
+async function bindCodexThreadFromUrl() {
+  if (!state.codexThreadParam || !state.currentSession || state.currentSession.codex?.threadId) return;
+  await bindCodexThreadValue(state.codexThreadParam, "url");
+}
+
+async function bindCodexThreadValue(threadId, source) {
+  if (!state.currentSession) return;
   elements.bindCodexThreadButton.disabled = true;
   renderCodexThreadBinding("Saving...");
   try {
     const payload = await postJson(`/api/sessions/${encodeURIComponent(state.currentSession.id)}/codex`, {
       threadId,
-      source: "manual",
+      source,
     });
     state.currentSession = payload.session;
     renderRepo();
@@ -527,6 +540,17 @@ async function bindCodexThread(event) {
   } finally {
     elements.bindCodexThreadButton.disabled = false;
   }
+}
+
+function newSessionPayload() {
+  const payload = { reviewTarget: newSessionReviewTarget() };
+  if (state.codexThreadParam) {
+    payload.codex = {
+      threadId: state.codexThreadParam,
+      source: "url",
+    };
+  }
+  return payload;
 }
 
 function diffTotals() {
