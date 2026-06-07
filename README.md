@@ -40,7 +40,7 @@ node ./bin/inline-chat.js comments update <comment-id> --body "Corrected reply t
 node ./bin/inline-chat.js comments resolve <comment-id>
 node ./bin/inline-chat.js comments delete <comment-id>
 node ./bin/inline-chat.js stop --port 48231
-node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
+node ./bin/inline-chat.js url --repo /path/to/repo --port 48231 --codex-thread <thread-id>
 ```
 
 ## Codex thread binding
@@ -48,6 +48,14 @@ node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
 Each review session can be bound to an existing Codex thread id from the review
 toolbar. The binding is stored on the review session in
 `.git/inline-chat/sessions.jsonl`, not on individual comments.
+
+Thread ids are review-session metadata, not inline-chat server configuration.
+When `inline-chat url` is run from Codex, it includes the current
+`CODEX_THREAD_ID` as `?codexThread=<thread-id>` by default for that generated
+review URL. Opening that URL and creating a review session binds the new session
+automatically. Opening an existing unbound session with the same URL parameter
+also fills in the binding. Pass `--codex-thread <thread-id>` to override the
+environment value for a generated URL.
 
 After a session is bound, replying as the user in inline-chat asks the local
 Codex runtime to resume that thread and start a new turn with the repository,

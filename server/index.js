@@ -131,7 +131,17 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
   if (request.method === "POST" && url.pathname === "/api/sessions") {
     const body = await readBody(request);
     assertRequestedReviewMode(body.reviewTarget ?? body);
-    const session = createReviewSession(repoRoot, body);
+    const threadId = normalizeCodexThreadId(body.codex?.threadId ?? body.threadId);
+    let session = createReviewSession(repoRoot, body);
+    if (threadId) {
+      session = updateReviewSession(repoRoot, session.id, {
+        codex: {
+          threadId,
+          source: body.codex?.source ?? body.source ?? "url",
+          attachedAt: new Date().toISOString(),
+        },
+      });
+    }
     sendJson(response, 201, { session: enrichSession(repoRoot, session) });
     return;
   }

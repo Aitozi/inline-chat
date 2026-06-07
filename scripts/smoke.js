@@ -257,6 +257,40 @@ assert.equal(fs.realpathSync(otherRepoPayload.repoRoot), fs.realpathSync(otherDi
 const otherDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(otherDir)}&mode=working`);
 const otherDiffPayload = await otherDiffResponse.json();
 assert.deepEqual(otherDiffPayload.files.map((file) => file.path), ["other.js"]);
+const codexUrlOutput = execFileSync(process.execPath, [
+  path.resolve("bin/inline-chat.js"),
+  "url",
+  "--repo",
+  dir,
+  "--port",
+  String(address.port),
+], {
+  encoding: "utf8",
+  env: { ...process.env, CODEX_THREAD_ID: "019e-url-thread" },
+}).trim();
+const codexUrl = new URL(codexUrlOutput);
+assert.equal(fs.realpathSync(codexUrl.searchParams.get("repo")), fs.realpathSync(dir));
+assert.equal(codexUrl.searchParams.get("codexThread"), "019e-url-thread");
+assert.throws(() => execFileSync(process.execPath, [
+  path.resolve("bin/inline-chat.js"),
+  "serve",
+  "--codex-thread",
+  "019e-server-thread",
+], { encoding: "utf8", stdio: "pipe" }), /Codex thread ids belong to review URLs and sessions/);
+const codexOverrideUrlOutput = execFileSync(process.execPath, [
+  path.resolve("bin/inline-chat.js"),
+  "url",
+  "--repo",
+  dir,
+  "--port",
+  String(address.port),
+  "--codex-thread",
+  "019e-override-thread",
+], {
+  encoding: "utf8",
+  env: { ...process.env, CODEX_THREAD_ID: "019e-url-thread" },
+}).trim();
+assert.equal(new URL(codexOverrideUrlOutput).searchParams.get("codexThread"), "019e-override-thread");
 const rangeDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?mode=range&start=${encodeURIComponent(initialCommit)}&end=HEAD`);
 const rangeDiffPayload = await rangeDiffResponse.json();
 assert.equal(rangeDiffResponse.status, 400);
@@ -309,11 +343,17 @@ assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSess
 assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).baseCommitSummary.subject, "Update sample");
 const apiSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
-  body: JSON.stringify({ reviewTarget: { mode: "working" }, title: "API working review" }),
+  body: JSON.stringify({
+    reviewTarget: { mode: "working" },
+    title: "API working review",
+    codex: { threadId: "019e-create-thread", source: "smoke" },
+  }),
   headers: { "content-type": "application/json" },
 });
 const apiSessionPayload = await apiSessionResponse.json();
 assert.equal(apiSessionPayload.session.title, "API working review");
+assert.equal(apiSessionPayload.session.codex.threadId, "019e-create-thread");
+assert.equal(apiSessionPayload.session.codex.source, "smoke");
 const sessionCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}&session=${encodeURIComponent(firstSession.id)}&mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const sessionCommentsPayload = await sessionCommentsResponse.json();
 assert.deepEqual(sessionCommentsPayload.comments.map((item) => item.id), [firstSessionComment.id]);

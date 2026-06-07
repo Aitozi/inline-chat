@@ -19,7 +19,7 @@ function printUsage() {
 
 Usage:
   inline-chat serve [--port 48231] [--repo .]
-  inline-chat url [--port 48231] [--repo .]
+  inline-chat url [--port 48231] [--repo .] [--codex-thread <id>]
   inline-chat stop [--port 48231]
   inline-chat comments list [--open] [--json] [--session <id>] [--repo .]
   inline-chat comments watch [--json] [--once] [--include-existing] [--interval 2] [--session <id>] [--repo .]
@@ -169,9 +169,20 @@ async function stopServer(port) {
   return { port, pids, repoRoot: repo.repoRoot };
 }
 
-function reviewUrl(repoRoot, port) {
+function readCodexThreadId(args) {
+  return readFlag(args, "--codex-thread", readFlag(args, "--thread", process.env.CODEX_THREAD_ID ?? "")).trim();
+}
+
+function assertNoServeCodexThread(args) {
+  if (hasFlag(args, "--codex-thread") || hasFlag(args, "--thread")) {
+    throw new Error("Codex thread ids belong to review URLs and sessions. Use `inline-chat url --codex-thread <id>`.");
+  }
+}
+
+function reviewUrl(repoRoot, port, options = {}) {
   const url = new URL(`http://localhost:${port}/`);
   url.searchParams.set("repo", repoRoot);
+  if (options.codexThreadId) url.searchParams.set("codexThread", options.codexThreadId);
   return url.toString();
 }
 
@@ -185,6 +196,7 @@ async function main() {
   }
 
   if (command === "serve") {
+    assertNoServeCodexThread(args);
     const repoRoot = resolveRepoRoot(readFlag(args, "--repo", "."));
     const port = readPort(args);
     const server = await startServer({ repoRoot, port });
@@ -203,7 +215,7 @@ async function main() {
 
   if (command === "url") {
     const repoRoot = resolveRepoRoot(readFlag(args, "--repo", "."));
-    console.log(reviewUrl(repoRoot, readPort(args)));
+    console.log(reviewUrl(repoRoot, readPort(args), { codexThreadId: readCodexThreadId(args) }));
     return;
   }
 
