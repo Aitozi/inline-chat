@@ -21,6 +21,7 @@ const state = {
   fileSearch: "",
   comments: [],
   currentReviewTarget: null,
+  reviewCommits: { current: null, base: null },
   showStatus: "open",
   commentsCollapsed: localStorage.getItem(`${storagePrefix}.commentsCollapsed`) === "true",
   review: {
@@ -358,6 +359,7 @@ async function refresh(options = {}) {
   const diff = await getJson(`/api/review-diff?${reviewRequestParams()}`);
   state.diffFiles = diff.files;
   state.currentReviewTarget = diff.review;
+  state.reviewCommits = diff.commits ?? { current: null, base: null };
   loadReviewedFiles();
   const [currentComments, allComments] = await Promise.all([
     getJson(`/api/comments?${commentParams()}`),
@@ -484,19 +486,30 @@ function setCommentsCollapsed(collapsed) {
 }
 
 function renderRepo() {
-  const branch = state.repo.branch ?? "unknown";
-  const head = state.repo.head ? `@ ${state.repo.head}` : "";
   const totals = diffTotals();
   elements.repoMeta.replaceChildren(
     el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
-    el("span", { className: "branch-badge", title: `Current branch: ${branch}` }, branch),
-    state.currentSession ? el("span", { className: "session-badge", title: `Session: ${state.currentSession.id}` }, state.currentSession.title) : undefined,
-    state.currentSession?.codex?.threadId ? el("span", { className: "session-badge", title: `Codex thread: ${state.currentSession.codex.threadId}` }, "Codex bound") : undefined,
-    head ? el("span", { className: "repo-head" }, head) : undefined,
+    renderCommitSummary("Current", state.reviewCommits.current),
+    renderCommitSummary("Base", state.reviewCommits.base),
     el("span", { className: "repo-stats" },
       el("span", { className: "stat-add" }, `+${totals.additions}`),
       el("span", { className: "stat-delete" }, `-${totals.deletions}`),
     ),
+  );
+}
+
+function renderCommitSummary(label, commit) {
+  if (!commit?.shortSha) return undefined;
+  const subject = commit.subject ? ` ${commit.subject}` : "";
+  return el(
+    "span",
+    {
+      className: "commit-summary",
+      title: `${label} commit: ${commit.shortSha}${subject}`,
+    },
+    el("span", { className: "commit-label" }, label),
+    el("span", { className: "commit-sha" }, commit.shortSha),
+    commit.subject ? el("span", { className: "commit-subject" }, commit.subject) : undefined,
   );
 }
 

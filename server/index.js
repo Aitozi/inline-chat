@@ -173,7 +173,12 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
 
   if (request.method === "GET" && url.pathname === "/api/review-diff") {
     const review = readReviewTarget(repoRoot, url);
-    sendJson(response, 200, { files: getReviewDiff(repoRoot, review), review: normalizeReviewTarget(repoRoot, review) });
+    const normalizedReview = normalizeReviewTarget(repoRoot, review);
+    sendJson(response, 200, {
+      files: getReviewDiff(repoRoot, review),
+      review: normalizedReview,
+      commits: summarizeReviewCommits(repoRoot, normalizedReview),
+    });
     return;
   }
 
@@ -322,6 +327,25 @@ function enrichSession(repoRoot, session) {
       open: comments.filter((comment) => comment.status === "open").length,
       resolved: comments.filter((comment) => comment.status === "resolved").length,
     },
+  };
+}
+
+function summarizeReviewCommits(repoRoot, reviewTarget) {
+  if (reviewTarget.mode === "base") {
+    return {
+      current: getCommitSummary(repoRoot, reviewTarget.headCommit),
+      base: getCommitSummary(repoRoot, reviewTarget.baseCommit),
+    };
+  }
+  if (reviewTarget.mode === "commit") {
+    return {
+      current: getCommitSummary(repoRoot, reviewTarget.commitSha || reviewTarget.commit),
+      base: null,
+    };
+  }
+  return {
+    current: getCommitSummary(repoRoot, reviewTarget.headCommit),
+    base: null,
   };
 }
 
