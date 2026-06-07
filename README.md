@@ -43,6 +43,17 @@ node ./bin/inline-chat.js stop --port 48231
 node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
 ```
 
+## Codex thread binding
+
+Each review session can be bound to an existing Codex thread id from the review
+toolbar. The binding is stored on the review session in
+`.git/inline-chat/sessions.jsonl`, not on individual comments.
+
+After a session is bound, replying as the user in inline-chat asks the local
+Codex runtime to resume that thread and start a new turn with the repository,
+session, review target, and comment id. Codex should then inspect the comment
+and reply through the inline-chat CLI.
+
 Comments are stored inside the reviewed repository's git directory, so Codex can
 read and update them before code is pushed to a remote review system without
 adding generated review state to the working tree. New comments are written to
