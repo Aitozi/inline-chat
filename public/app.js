@@ -4,8 +4,6 @@ const sessionParam = pageParams.get("session") ?? "";
 const codexThreadParam = pageParams.get("codexThread") ?? pageParams.get("threadId") ?? "";
 const storagePrefix = `inline-chat.${repoParam || "default"}.review`;
 const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
-const CODEX_REPLY_POLL_INTERVAL_MS = 2000;
-const CODEX_REPLY_POLL_ATTEMPTS = 45;
 
 const state = {
   repoParam,
@@ -37,9 +35,6 @@ const state = {
   loadingFolds: new Set(),
   foldErrors: new Map(),
   fileTextCache: new Map(),
-  codexReplyPolls: new Map(),
-  codexPendingReplyAttempts: new Map(),
-  codexPendingRefreshTimer: null,
   branchSearchToken: 0,
   branchSearchTimer: null,
 };
@@ -361,11 +356,7 @@ async function refresh(options = {}) {
   state.currentReviewTarget = diff.review;
   state.reviewCommits = diff.commits ?? { current: null, base: null };
   loadReviewedFiles();
-  const [currentComments, allComments] = await Promise.all([
-    getJson(`/api/comments?${commentParams()}`),
-    getJson(`/api/comments?${commentParams({ scope: "all" })}`),
-  ]);
-  state.comments = annotateComments(currentComments.comments, allComments.comments);
+  await loadCurrentComments();
   state.expandedFolds.clear();
   state.loadingFolds.clear();
   state.foldErrors.clear();
@@ -382,9 +373,16 @@ async function refresh(options = {}) {
   setCommentsCollapsed(state.commentsCollapsed);
   renderDiff();
   updateCommentJumpControls();
-  scheduleCodexPendingReplyRefresh();
   if (scrollState) restoreScrollState(scrollState);
   loadReviewRefs();
+}
+
+async function loadCurrentComments() {
+  const [currentComments, allComments] = await Promise.all([
+    getJson(`/api/comments?${commentParams()}`),
+    getJson(`/api/comments?${commentParams({ scope: "all" })}`),
+  ]);
+  state.comments = annotateComments(currentComments.comments, allComments.comments);
 }
 
 function captureScrollState() {
@@ -547,7 +545,6 @@ async function bindCodexThreadValue(threadId, source) {
     state.currentSession = payload.session;
     renderRepo();
     renderCodexThreadBinding(threadId ? "Bound" : "Cleared");
-    scheduleCodexPendingReplyRefresh();
   } catch (error) {
     renderCodexThreadBinding(error.message);
   } finally {
@@ -1555,100 +1552,6 @@ function handleCodexNotification(payload, comment) {
   }
   if (!payload.codexNotification?.ok || !comment?.id) return;
   renderCodexThreadBinding("Waiting for reply...");
-  pollForCodexReply({
-    commentId: comment.id,
-    initialMessageCount: comment.thread?.length ?? 0,
-  });
-}
-
-function scheduleCodexPendingReplyRefresh() {
-  if (!state.currentSession?.codex?.threadId) {
-    clearCodexPendingRefresh();
-    state.codexPendingReplyAttempts.clear();
-    return;
-  }
-
-  const pendingKeys = pendingCodexReplyKeys();
-  const pendingSet = new Set(pendingKeys);
-  for (const key of state.codexPendingReplyAttempts.keys()) {
-    if (!pendingSet.has(key)) state.codexPendingReplyAttempts.delete(key);
-  }
-  for (const key of pendingKeys) {
-    if (!state.codexPendingReplyAttempts.has(key)) {
-      state.codexPendingReplyAttempts.set(key, 0);
-    }
-  }
-
-  const activeKeys = pendingKeys.filter((key) => state.codexPendingReplyAttempts.get(key) < CODEX_REPLY_POLL_ATTEMPTS);
-  if (activeKeys.length === 0) {
-    clearCodexPendingRefresh();
-    if (pendingKeys.length > 0) renderCodexThreadBinding("No reply yet");
-    return;
-  }
-
-  renderCodexThreadBinding("Waiting for reply...");
-  if (state.codexPendingRefreshTimer) return;
-  state.codexPendingRefreshTimer = setTimeout(async () => {
-    state.codexPendingRefreshTimer = null;
-    for (const key of activeKeys) {
-      state.codexPendingReplyAttempts.set(key, (state.codexPendingReplyAttempts.get(key) ?? 0) + 1);
-    }
-    try {
-      await refresh({ preserveScroll: true });
-    } catch (error) {
-      renderCodexThreadBinding(`Codex: ${error.message}`);
-    }
-  }, CODEX_REPLY_POLL_INTERVAL_MS);
-}
-
-function pendingCodexReplyKeys() {
-  return state.comments
-    .filter((comment) => comment.status !== "resolved")
-    .map((comment) => {
-      const latest = comment.thread.at(-1);
-      if (latest?.author !== "user") return null;
-      return `${comment.id}:${comment.thread.length}:${latest.id}`;
-    })
-    .filter(Boolean);
-}
-
-function clearCodexPendingRefresh() {
-  if (!state.codexPendingRefreshTimer) return;
-  clearTimeout(state.codexPendingRefreshTimer);
-  state.codexPendingRefreshTimer = null;
-}
-
-async function pollForCodexReply({ commentId, initialMessageCount }) {
-  const token = Symbol(commentId);
-  state.codexReplyPolls.set(commentId, token);
-  for (let attempt = 0; attempt < CODEX_REPLY_POLL_ATTEMPTS; attempt += 1) {
-    await delay(CODEX_REPLY_POLL_INTERVAL_MS);
-    if (state.codexReplyPolls.get(commentId) !== token) return;
-    try {
-      const payload = await getJson(`/api/comments/${encodeURIComponent(commentId)}`);
-      const thread = payload.comment?.thread ?? [];
-      const newMessages = thread.slice(initialMessageCount);
-      if (newMessages.some((message) => message.author === "codex")) {
-        state.codexReplyPolls.delete(commentId);
-        state.activeCommentId = commentId;
-        await refresh({ preserveScroll: true });
-        renderCodexThreadBinding("Reply received");
-        return;
-      }
-    } catch (error) {
-      state.codexReplyPolls.delete(commentId);
-      renderCodexThreadBinding(`Codex: ${error.message}`);
-      return;
-    }
-  }
-  if (state.codexReplyPolls.get(commentId) === token) {
-    state.codexReplyPolls.delete(commentId);
-    renderCodexThreadBinding("No reply yet");
-  }
-}
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function commentsForLine(filePath, lineNumber) {
