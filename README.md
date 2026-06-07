@@ -23,9 +23,13 @@ Local pre-commit code review surface for Codex workflows.
 npm start
 ```
 
-Then open `http://localhost:48231/`, enter a local git repository directory,
+Then open `http://localhost:48000/`, enter a local git repository directory,
 and open the generated review page. One inline-chat service can review multiple
 repositories by opening different URLs with `?repo=<repo-root>`.
+
+If `serve` finds an existing inline-chat service on the requested port, it
+prints the repo-specific review URL for that shared service instead of starting
+a second process.
 
 ## CLI
 
@@ -39,8 +43,8 @@ node ./bin/inline-chat.js comments reply <comment-id> --body "Fixed in the worki
 node ./bin/inline-chat.js comments update <comment-id> --body "Corrected reply text."
 node ./bin/inline-chat.js comments resolve <comment-id>
 node ./bin/inline-chat.js comments delete <comment-id>
-node ./bin/inline-chat.js stop --port 48231
-node ./bin/inline-chat.js url --repo /path/to/repo --port 48231
+node ./bin/inline-chat.js stop --port 48000
+node ./bin/inline-chat.js url --repo /path/to/repo --port 48000
 ```
 
 ## Codex thread binding

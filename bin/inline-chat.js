@@ -18,9 +18,9 @@ function printUsage() {
   console.log(`inline-chat
 
 Usage:
-  inline-chat serve [--port 48231] [--repo .]
-  inline-chat url [--port 48231] [--repo .]
-  inline-chat stop [--port 48231]
+  inline-chat serve [--port 48000] [--repo .]
+  inline-chat url [--port 48000] [--repo .]
+  inline-chat stop [--port 48000]
   inline-chat comments list [--open] [--json] [--session <id>] [--repo .]
   inline-chat comments watch [--json] [--once] [--include-existing] [--interval 2] [--session <id>] [--repo .]
   inline-chat comments migrate [--json] [--repo .]
@@ -120,9 +120,9 @@ async function watchComments(repoRoot, args, asJson) {
 }
 
 function readPort(args) {
-  const port = Number(readFlag(args, "--port", process.env.PORT ?? "48231"));
+  const port = Number(readFlag(args, "--port", process.env.PORT ?? "48000"));
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    throw new Error(`Invalid port: ${readFlag(args, "--port", process.env.PORT ?? "48231")}`);
+    throw new Error(`Invalid port: ${readFlag(args, "--port", process.env.PORT ?? "48000")}`);
   }
   return port;
 }
@@ -142,6 +142,15 @@ async function assertInlineChatServer(port) {
     throw new Error(`Port ${port} is not an inline-chat service.`);
   }
   return payload;
+}
+
+async function existingInlineChatServer(port) {
+  try {
+    return await assertInlineChatServer(port);
+  } catch (error) {
+    if (error.message === `No service is listening on port ${port}.`) return null;
+    throw error;
+  }
 }
 
 function listListeningPids(port) {
@@ -187,6 +196,13 @@ async function main() {
   if (command === "serve") {
     const repoRoot = resolveRepoRoot(readFlag(args, "--repo", "."));
     const port = readPort(args);
+    const existing = await existingInlineChatServer(port);
+    if (existing) {
+      console.log(`inline-chat service: http://localhost:${port}`);
+      console.log(`Review URL: ${reviewUrl(repoRoot, port)}`);
+      console.log(`Repo: ${repoRoot}`);
+      return;
+    }
     const server = await startServer({ repoRoot, port });
     const address = server.address();
     const actualPort = typeof address === "object" && address ? address.port : port;
