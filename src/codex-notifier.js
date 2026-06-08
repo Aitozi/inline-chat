@@ -16,19 +16,27 @@ export function normalizeCodexThreadId(value) {
 export function buildCodexCommentPrompt({ repoRoot, session, comment }) {
   const latest = comment.thread.at(-1);
   const reviewTarget = session?.reviewTarget ?? comment.reviewTarget;
+  const locationLabel = reviewTarget?.mode === "paper"
+    ? `Paper: ${reviewTarget.title || reviewTarget.paperId || ""}, anchor ${comment.filePath}:${comment.currentStartLine ?? comment.startLine}`
+    : `File: ${comment.filePath}:${comment.currentStartLine ?? comment.startLine}`;
   return [
     `Repo: ${repoRoot}`,
     `Review session: ${session?.id ?? comment.sessionId ?? ""}`,
     `Review target: ${JSON.stringify(reviewTarget)}`,
     `Comment id: ${comment.id}`,
     `Comment intent: ${comment.intent}`,
-    `File: ${comment.filePath}:${comment.currentStartLine ?? comment.startLine}`,
+    locationLabel,
+    comment.selectedText ? `Selected text: ${comment.selectedText}` : "",
+    comment.contextBefore?.length ? `Context before:\n${comment.contextBefore.join("\n")}` : "",
+    comment.contextAfter?.length ? `Context after:\n${comment.contextAfter.join("\n")}` : "",
     "",
     "Latest user reply:",
     latest?.body ?? "",
     "",
     "Please inspect this inline-chat comment and reply through the inline-chat CLI.",
-    "Use the existing repository and session context. Modify code when the comment requests an action.",
+    reviewTarget?.mode === "paper"
+      ? "Use the imported paper markdown and nearby context. Discuss the paper; do not modify repository code unless explicitly asked."
+      : "Use the existing repository and session context. Modify code when the comment requests an action.",
   ].join("\n");
 }
 

@@ -37,6 +37,7 @@ const state = {
   fileTextCache: new Map(),
   branchSearchToken: 0,
   branchSearchTimer: null,
+  paperImporting: false,
 };
 
 const elements = {
@@ -51,6 +52,10 @@ const elements = {
   changeRepoButton: document.querySelector("#changeRepoButton"),
   sessionPicker: document.querySelector("#sessionPicker"),
   sessionList: document.querySelector("#sessionList"),
+  paperImportForm: document.querySelector("#paperImportForm"),
+  paperFileInput: document.querySelector("#paperFileInput"),
+  importPaperButton: document.querySelector("#importPaperButton"),
+  paperImportStatus: document.querySelector("#paperImportStatus"),
   newSessionButton: document.querySelector("#newSessionButton"),
   newSessionControls: document.querySelector("#newSessionControls"),
   createSessionButton: document.querySelector("#createSessionButton"),
@@ -259,10 +264,12 @@ function reviewStateFromTarget(target) {
     mode: target.mode ?? "working",
     base: target.base ?? "",
     commit: target.commitSha ?? target.commit ?? "",
+    paperId: target.paperId ?? "",
   };
 }
 
 function formatReviewTarget(target) {
+  if (target.mode === "paper") return `Paper ${target.title || shortSha(target.paperId)}`;
   if (target.mode === "base") {
     const baseCommit = target.baseCommit ? ` (base ${shortSha(target.baseCommit)})` : "";
     return `Against ${target.base || "base"}${baseCommit}`;
@@ -272,6 +279,12 @@ function formatReviewTarget(target) {
 }
 
 function formatBaseCommitSummary(session) {
+  if (session.reviewTarget?.mode === "paper") {
+    const parts = [];
+    if (session.summary?.pageCount) parts.push(`${session.summary.pageCount} pages`);
+    if (session.summary?.imageCount) parts.push(`${session.summary.imageCount} images`);
+    return parts.join(" · ");
+  }
   if (session.reviewTarget?.mode !== "base" || !session.baseCommitSummary?.subject) return "";
   return `Base commit: ${session.baseCommitSummary.shortSha} ${session.baseCommitSummary.subject}`;
 }
@@ -283,6 +296,7 @@ function shortSha(value) {
 elements.newSessionButton.addEventListener("click", async () => {
   setNewSessionControlsExpanded(true);
 });
+elements.paperImportForm.addEventListener("submit", importPaperPdf);
 elements.cancelNewSessionButton.addEventListener("click", () => {
   setNewSessionControlsExpanded(false);
 });
@@ -306,6 +320,56 @@ elements.changeRepoButton.addEventListener("click", () => {
 function showRepoError(message) {
   elements.repoFormError.textContent = message;
   elements.repoFormError.hidden = false;
+}
+
+async function importPaperPdf(event) {
+  event.preventDefault();
+  if (state.paperImporting) return;
+  const file = elements.paperFileInput.files?.[0];
+  if (!file) {
+    setPaperImportStatus("Choose a PDF first.", true);
+    return;
+  }
+  if (file.type && file.type !== "application/pdf") {
+    setPaperImportStatus("The selected file is not a PDF.", true);
+    return;
+  }
+
+  state.paperImporting = true;
+  elements.importPaperButton.disabled = true;
+  setPaperImportStatus("Parsing PDF...");
+  try {
+    const dataBase64 = await fileToBase64(file);
+    const payload = await postJson("/api/papers/import", {
+      fileName: file.name,
+      dataBase64,
+      codex: state.codexThreadParam ? { threadId: state.codexThreadParam, source: "url" } : undefined,
+    });
+    setPaperImportStatus(`Imported ${payload.paper.pageCount} pages.`);
+    openSession(payload.session.id);
+  } catch (error) {
+    setPaperImportStatus(error.message, true);
+  } finally {
+    state.paperImporting = false;
+    elements.importPaperButton.disabled = false;
+  }
+}
+
+function setPaperImportStatus(message, isError = false) {
+  elements.paperImportStatus.hidden = false;
+  elements.paperImportStatus.textContent = message;
+  elements.paperImportStatus.classList.toggle("is-error", isError);
+}
+
+async function fileToBase64(file) {
+  const buffer = await file.arrayBuffer();
+  let binary = "";
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+  }
+  return btoa(binary);
 }
 
 elements.refreshButton.addEventListener("click", () => refresh());
@@ -447,6 +511,7 @@ function reviewParams() {
   const params = new URLSearchParams({ mode: state.review.mode });
   if (state.review.mode === "base" && state.review.base) params.set("base", state.review.base);
   if (state.review.mode === "commit" && state.review.commit) params.set("commit", state.review.commit);
+  if (state.review.mode === "paper" && state.review.paperId) params.set("paper", state.review.paperId);
   return params.toString();
 }
 
@@ -484,6 +549,17 @@ function setCommentsCollapsed(collapsed) {
 }
 
 function renderRepo() {
+  if (state.currentReviewTarget?.mode === "paper") {
+    const paper = state.diffFiles.find((file) => file.kind === "paper")?.paper;
+    elements.repoMeta.replaceChildren(
+      el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
+      paper ? el("span", { className: "commit-summary" },
+        el("span", { className: "commit-label" }, "Paper"),
+        el("span", { className: "commit-subject" }, `${paper.pageCount} pages · ${paper.imageCount} images`),
+      ) : undefined,
+    );
+    return;
+  }
   const totals = diffTotals();
   elements.repoMeta.replaceChildren(
     el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
@@ -572,8 +648,9 @@ function diffTotals() {
 
 function renderReviewControls() {
   elements.reviewMode.value = state.review.mode;
-  elements.baseControl.hidden = state.review.mode !== "base";
-  elements.commitControl.hidden = state.review.mode !== "commit";
+  const isPaper = state.review.mode === "paper";
+  elements.baseControl.hidden = isPaper || state.review.mode !== "base";
+  elements.commitControl.hidden = isPaper || state.review.mode !== "commit";
   elements.baseRef.value = state.review.base;
   hideBaseResults();
   const commitOptions = state.refs.commits.map((commit) => el(
@@ -716,6 +793,7 @@ function filteredDiffFiles() {
 }
 
 function emptyFilesMessage() {
+  if (state.review.mode === "paper") return "No parsed paper content.";
   if (state.review.mode === "base") return "No changed files for this base.";
   if (state.review.mode === "commit") return "No files in this commit.";
   return "No working tree changes.";
@@ -869,6 +947,7 @@ function renderDiff() {
 }
 
 function reviewTitle() {
+  if (state.review.mode === "paper") return state.currentReviewTarget?.title || "Paper reading";
   if (state.review.mode === "base") return `Changes against ${state.review.base}`;
   if (state.review.mode === "commit") {
     const commit = state.refs.commits.find((item) => item.sha === state.review.commit);
@@ -878,6 +957,8 @@ function reviewTitle() {
 }
 
 function renderDiffFile(file) {
+  if (file.kind === "paper") return renderPaperFile(file);
+
   const isActive = file.path === state.activeFile;
   const isReviewed = state.reviewedFiles.has(file.path);
   const isCollapsed = shouldCollapseDiffFile(file);
@@ -951,6 +1032,102 @@ function renderDiffFile(file) {
   }
   card.append(body);
   return card;
+}
+
+function renderPaperFile(file) {
+  const isActive = file.path === state.activeFile;
+  const card = el("section", {
+    className: `diff-file paper-file${isActive ? " is-active" : ""}`,
+    id: fileAnchor(file.path),
+    "data-file-path": file.path,
+  });
+  const paper = file.paper ?? {};
+  card.append(el(
+    "div",
+    { className: "diff-file-header paper-file-header" },
+    el("span", { className: "diff-file-path" }, paper.title || file.path),
+    el("span", { className: "diff-file-stats" }, `${paper.pageCount ?? 0} pages · ${paper.imageCount ?? 0} images`),
+  ));
+
+  const body = el("div", { className: "paper-body" });
+  for (const hunk of file.hunks) {
+    for (const line of hunk.lines) {
+      body.append(renderPaperLine(file, line));
+    }
+  }
+  card.append(body);
+  return card;
+}
+
+function renderPaperLine(file, line) {
+  const comments = line.newLine ? commentsForLine(file.path, line.newLine) : [];
+  const row = el("div", {
+    className: `paper-line${comments.length ? " has-comment" : ""}${line.content.trim() ? "" : " is-blank"}`,
+    id: line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
+  });
+  row.append(
+    line.newLine ? lineCommentButton(file, line) : el("div", { className: "line-comment-spacer" }, ""),
+    renderPaperMarkdownLine(file, line.content),
+  );
+  if (comments.length > 0) {
+    const inlineContainer = el("div", { className: "line-comments paper-comments" });
+    for (const comment of comments) {
+      inlineContainer.append(renderCommentCard(comment));
+    }
+    row.append(inlineContainer);
+  }
+  return row;
+}
+
+function renderPaperMarkdownLine(file, content) {
+  const text = content.trim();
+  if (!text) return el("div", { className: "paper-text paper-spacer" }, "");
+  const image = text.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+  if (image) {
+    return el("figure", { className: "paper-image" },
+      el("img", { src: paperAssetUrl(file.paper?.id, image[2]), alt: image[1] || "Paper image" }),
+      image[1] ? el("figcaption", {}, image[1]) : undefined,
+    );
+  }
+  const heading = text.match(/^(#{1,6})\s+(.+)$/);
+  if (heading) {
+    const level = Math.min(6, heading[1].length + 1);
+    return el(`h${level}`, { className: "paper-heading" }, renderPaperInline(heading[2], file.paper?.id));
+  }
+  if (text.startsWith(">")) {
+    return el("blockquote", { className: "paper-quote" }, renderPaperInline(text.replace(/^>\s?/, ""), file.paper?.id));
+  }
+  const listItem = text.match(/^[-*]\s+(.+)$/);
+  if (listItem) {
+    return el("div", { className: "paper-list-item" }, renderPaperInline(listItem[1], file.paper?.id));
+  }
+  return el("p", { className: "paper-text" }, renderPaperInline(text, file.paper?.id));
+}
+
+function renderPaperInline(text, paperId) {
+  const fragment = document.createDocumentFragment();
+  const pattern = /(`([^`]+)`)|(\[([^\]]+)\]\(([^)]+)\))/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) fragment.append(text.slice(lastIndex, match.index));
+    if (match[2]) {
+      fragment.append(el("code", {}, match[2]));
+    } else {
+      fragment.append(el("a", { href: paperAssetUrl(paperId, match[5]), target: "_blank", rel: "noreferrer" }, match[4]));
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) fragment.append(text.slice(lastIndex));
+  return fragment;
+}
+
+function paperAssetUrl(paperId, assetPath) {
+  if (!paperId || !assetPath) return assetPath;
+  if (/^[a-z]+:\/\//i.test(assetPath)) return assetPath;
+  const path = assetPath.replace(/^\.?\//, "");
+  const url = `/api/papers/${encodeURIComponent(paperId)}/assets/${path.split("/").map(encodeURIComponent).join("/")}`;
+  return apiUrl(url);
 }
 
 function changedLineCount(file) {
@@ -1142,10 +1319,11 @@ function lineMarker(type) {
 }
 
 function lineCommentButton(file, line) {
+  const isPaper = file.kind === "paper";
   const button = el("button", {
     className: "line-comment-button",
     type: "button",
-    title: `Add question or task on line ${line.newLine}`,
+    title: isPaper ? `Discuss this paragraph` : `Add question or task on line ${line.newLine}`,
   }, "+");
   button.addEventListener("click", () => openInlineForm(file, line));
   return button;
@@ -1183,7 +1361,11 @@ function setupCommentIntentControls(form) {
   const submitButton = form.querySelector('button[type="submit"]');
   const sync = () => {
     const intent = new FormData(form).get("intent") === "task" ? "task" : "question";
-    textarea.placeholder = intent === "task" ? "Tell Codex what to change" : "Ask Codex to explain this code";
+    if (state.review.mode === "paper") {
+      textarea.placeholder = intent === "task" ? "Ask Codex to turn this into a reading note" : "Ask Codex about this passage";
+    } else {
+      textarea.placeholder = intent === "task" ? "Tell Codex what to change" : "Ask Codex to explain this code";
+    }
     submitButton.textContent = intent === "task" ? "Add task" : "Add question";
   };
   for (const input of form.querySelectorAll('input[name="intent"]')) {
@@ -1267,8 +1449,8 @@ function renderCommentCard(comment, options = {}) {
   const locationLine = comment.currentStartLine ?? comment.startLine;
   const location = el(
     "button",
-    { className: "comment-location", type: "button", title: `${comment.filePath}:${locationLine}` },
-    `${comment.filePath}:${locationLine}`,
+    { className: "comment-location", type: "button", title: formatCommentLocation(comment, locationLine) },
+    formatCommentLocation(comment, locationLine),
   );
   location.addEventListener("click", () => {
     if (!comment.outOfScope && (!comment.outdated || comment.currentStartLine)) scrollToLine(comment.filePath, locationLine);
@@ -1315,6 +1497,11 @@ function renderCommentCard(comment, options = {}) {
     card.append(actions);
   }
   return card;
+}
+
+function formatCommentLocation(comment, lineNumber) {
+  if (comment.reviewTarget?.mode === "paper") return `Paper L${lineNumber}`;
+  return `${comment.filePath}:${lineNumber}`;
 }
 
 function navigableComments() {
@@ -1569,6 +1756,7 @@ function reviewTargetMatches(target) {
   if (!target) return true;
   if (target.reviewKey && state.currentReviewTarget?.reviewKey) return target.reviewKey === state.currentReviewTarget.reviewKey;
   if (target.mode !== state.review.mode) return false;
+  if (target.mode === "paper") return target.paperId === state.review.paperId;
   if (target.mode === "base") return target.base === state.review.base;
   if (target.mode === "commit") return target.commit === state.review.commit;
   return true;

@@ -37,6 +37,18 @@
             <h2>Review sessions</h2>
             <button id="newSessionButton" class="primary" type="button">New review</button>
           </div>
+          <form id="paperImportForm" class="paper-import-form">
+            <div>
+              <h2>Import PDF</h2>
+              <p>Parse a paper into Markdown for inline discussion.</p>
+            </div>
+            <label class="paper-file-picker">
+              <input id="paperFileInput" type="file" accept="application/pdf" />
+              <span>Choose PDF</span>
+            </label>
+            <button id="importPaperButton" class="primary" type="submit">Import</button>
+            <p id="paperImportStatus" class="paper-import-status" hidden></p>
+          </form>
           <div id="newSessionControls" class="new-session-controls" hidden>
             <label class="control">
               <span>Review</span>
@@ -80,6 +92,7 @@
                 <option value="working">Working tree</option>
                 <option value="base">Against base</option>
                 <option value="commit">Commit</option>
+                <option value="paper">Paper</option>
               </select>
             </label>
             <label class="control branch-control" id="baseControl">

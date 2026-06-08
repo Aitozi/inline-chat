@@ -13,5 +13,9 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^6.0.227",
+    "pngjs": "^7.0.0"
   }
 }

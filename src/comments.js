@@ -62,7 +62,17 @@ function getCurrentBranch(repoRoot) {
 }
 
 export function normalizeReviewTarget(repoRoot, input = {}) {
-  const mode = ["working", "base", "commit"].includes(input.mode) ? input.mode : "working";
+  const mode = ["working", "base", "commit", "paper"].includes(input.mode) ? input.mode : "working";
+  if (mode === "paper") {
+    const paperId = input.paperId ?? input.documentId ?? "";
+    return {
+      mode,
+      paperId,
+      documentId: paperId,
+      title: input.title ?? "",
+      reviewKey: `paper:${paperId}`,
+    };
+  }
   if (mode === "commit") {
     const commit = input.commit ?? "";
     const commitSha = input.commitSha ?? revParse(repoRoot, commit) ?? commit;
@@ -103,6 +113,12 @@ function reviewTargetMatch(commentTarget, filterTarget) {
   }
   if (commentTarget.mode !== filterTarget.mode) {
     return { matches: false, targetChanged: false };
+  }
+  if (filterTarget.mode === "paper") {
+    return {
+      matches: commentTarget.paperId === filterTarget.paperId || commentTarget.documentId === filterTarget.paperId,
+      targetChanged: false,
+    };
   }
   if (filterTarget.mode === "base") {
     const matches = commentTarget.base === filterTarget.base;

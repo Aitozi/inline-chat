@@ -23,6 +23,14 @@ import {
   updateReviewSession,
 } from "../src/sessions.js";
 import {
+  getPaper,
+  getPaperReviewFiles,
+  importPdfPaper,
+  paperAssetPath,
+  paperFromMarkdownPath,
+  readPaperMarkdown,
+} from "../src/papers.js";
+import {
   createCodexNotifier,
   normalizeCodexThreadId,
 } from "../src/codex-notifier.js";
@@ -36,6 +44,10 @@ const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
   ".svg": "image/svg+xml",
 };
 
@@ -85,6 +97,54 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
       ...getRepoInfo(repoRoot),
       status: getStatus(repoRoot),
     });
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/papers/import") {
+    const body = await readBody(request, { maxBytes: 80 * 1024 * 1024 });
+    const paper = await importPdfPaper(repoRoot, body);
+    const threadId = normalizeCodexThreadId(body.codex?.threadId ?? body.threadId);
+    let session = createReviewSession(repoRoot, {
+      title: paper.title,
+      reviewTarget: {
+        mode: "paper",
+        paperId: paper.id,
+        title: paper.title,
+      },
+      summary: {
+        fileName: paper.fileName,
+        pageCount: paper.pageCount,
+        imageCount: paper.imageCount,
+      },
+    });
+    if (threadId) {
+      session = updateReviewSession(repoRoot, session.id, {
+        codex: {
+          threadId,
+          source: body.codex?.source ?? body.source ?? "url",
+          attachedAt: new Date().toISOString(),
+        },
+      });
+    }
+    sendJson(response, 201, { paper, session: enrichSession(repoRoot, session) });
+    return;
+  }
+
+  const paperAssetMatch = url.pathname.match(/^\/api\/papers\/([^/]+)\/assets\/(.+)$/);
+  if (request.method === "GET" && paperAssetMatch) {
+    const fullPath = paperAssetPath(
+      repoRoot,
+      decodeURIComponent(paperAssetMatch[1]),
+      decodeURIComponent(paperAssetMatch[2]),
+    );
+    serveFile(response, fullPath);
+    return;
+  }
+
+  const paperMatch = url.pathname.match(/^\/api\/papers\/([^/]+)$/);
+  if (request.method === "GET" && paperMatch) {
+    const paper = getPaper(repoRoot, decodeURIComponent(paperMatch[1]));
+    sendJson(response, 200, { paper, markdown: readPaperMarkdown(repoRoot, paper.id) });
     return;
   }
 
@@ -147,7 +207,12 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
   }
 
   if (request.method === "GET" && url.pathname === "/api/files") {
-    sendJson(response, 200, { files: listRepoFiles(repoRoot, readReviewTarget(repoRoot, url)) });
+    const review = readReviewTarget(repoRoot, url);
+    if (review.mode === "paper") {
+      sendJson(response, 200, { files: getPaperReviewFiles(repoRoot, review).map((file) => file.path) });
+      return;
+    }
+    sendJson(response, 200, { files: listRepoFiles(repoRoot, review) });
     return;
   }
 
@@ -155,6 +220,14 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
     const filePath = url.searchParams.get("path");
     if (!filePath) return sendJson(response, 400, { error: "Missing path." });
     const review = readReviewTarget(repoRoot, url);
+    if (review.mode === "paper") {
+      const paperId = paperFromMarkdownPath(filePath);
+      if (!paperId || paperId !== review.paperId) {
+        return sendJson(response, 404, { error: `File not found: ${filePath}` });
+      }
+      sendJson(response, 200, { filePath, content: readPaperMarkdown(repoRoot, paperId), review });
+      return;
+    }
     const content = readTextFile(repoRoot, filePath, review);
     sendJson(response, 200, { filePath, content, review });
     return;
@@ -174,6 +247,14 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
   if (request.method === "GET" && url.pathname === "/api/review-diff") {
     const review = readReviewTarget(repoRoot, url);
     const normalizedReview = normalizeReviewTarget(repoRoot, review);
+    if (normalizedReview.mode === "paper") {
+      sendJson(response, 200, {
+        files: getPaperReviewFiles(repoRoot, normalizedReview),
+        review: normalizedReview,
+        commits: { current: null, base: null },
+      });
+      return;
+    }
     sendJson(response, 200, {
       files: getReviewDiff(repoRoot, review),
       review: normalizedReview,
@@ -307,7 +388,7 @@ function assertSupportedReviewTarget(reviewTarget) {
 }
 
 function assertRequestedReviewMode(input = {}) {
-  if (input.mode && !["working", "base", "commit"].includes(input.mode)) {
+  if (input.mode && !["working", "base", "commit", "paper"].includes(input.mode)) {
     const error = new Error(`Unsupported review mode: ${input.mode}`);
     error.statusCode = 400;
     throw error;
@@ -331,6 +412,9 @@ function enrichSession(repoRoot, session) {
 }
 
 function summarizeReviewCommits(repoRoot, reviewTarget) {
+  if (reviewTarget.mode === "paper") {
+    return { current: null, base: null };
+  }
   if (reviewTarget.mode === "base") {
     return {
       current: getCommitSummary(repoRoot, reviewTarget.headCommit),
@@ -381,8 +465,12 @@ function serveStatic(response, pathname) {
     return;
   }
   const extension = path.extname(fullPath);
+  serveFile(response, fullPath, extension);
+}
+
+function serveFile(response, fullPath, extension = path.extname(fullPath)) {
   response.writeHead(200, {
-    "content-type": MIME_TYPES[extension] ?? "application/octet-stream",
+    "content-type": MIME_TYPES[extension.toLowerCase()] ?? "application/octet-stream",
     "cache-control": "no-store",
   });
   response.end(fs.readFileSync(fullPath));
@@ -396,16 +484,26 @@ function sendJson(response, statusCode, payload) {
   response.end(JSON.stringify(payload));
 }
 
-async function readBody(request) {
+async function readBody(request, options = {}) {
   const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
+  let total = 0;
+  const maxBytes = options.maxBytes ?? 2 * 1024 * 1024;
+  for await (const chunk of request) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      const error = new Error("Request body is too large.");
+      error.statusCode = 413;
+      throw error;
+    }
+    chunks.push(chunk);
+  }
   if (chunks.length === 0) return {};
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 function readReviewQuery(url) {
   const mode = url.searchParams.get("mode") ?? "working";
-  if (!["working", "base", "commit"].includes(mode)) {
+  if (!["working", "base", "commit", "paper"].includes(mode)) {
     const error = new Error(`Unsupported review mode: ${mode}`);
     error.statusCode = 400;
     throw error;
@@ -414,5 +512,6 @@ function readReviewQuery(url) {
     mode,
     base: url.searchParams.get("base") ?? undefined,
     commit: url.searchParams.get("commit") ?? undefined,
+    paperId: url.searchParams.get("paper") ?? url.searchParams.get("paperId") ?? undefined,
   };
 }

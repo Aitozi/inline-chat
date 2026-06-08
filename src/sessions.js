@@ -279,6 +279,9 @@ function selectLegacySurvivor(repoRoot, sessions) {
 
 export function formatReviewSessionTitle(reviewTarget, options = {}) {
   const prefix = options.legacy ? "Legacy " : "";
+  if (reviewTarget.mode === "paper") {
+    return `${prefix}${reviewTarget.title || "Paper reading"}`;
+  }
   if (reviewTarget.mode === "base") {
     const base = options.includeBaseCommit ? ` (base ${shortSha(reviewTarget.baseCommit)})` : "";
     return `${prefix}Against ${reviewTarget.base || "base"} @ ${shortSha(reviewTarget.headCommit)}${base}`;

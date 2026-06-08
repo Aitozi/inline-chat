@@ -7,6 +7,8 @@ Local pre-commit code review surface for Codex workflows.
 - Local Web UI for browsing repo files and adding inline comments.
 - GitHub-style file tree and code review surface.
 - Lightweight syntax highlighting for common source files.
+- PDF import for paper-reading sessions, with automatic Markdown extraction and
+  best-effort embedded-image references.
 - Review modes for the working tree, changes against a base branch, or one commit.
 - Git-local comment storage under `.git/inline-chat/sessions/<session-id>/comments.jsonl`.
 - Review sessions at `.git/inline-chat/sessions.jsonl` so repeated reviews in
@@ -98,6 +100,23 @@ inline-chat supports two different local review intents:
 
 The comment store is shared by both workflows. The expected behavior is decided
 by the active agent workflow, not by the storage path alone.
+
+## Paper reading
+
+Open a repository, use `Import PDF` in the session picker, and inline-chat will
+store the PDF under `.git/inline-chat/papers/<paper-id>/`, extract Markdown, and
+create a `Paper` session. The paper reader reuses the normal comment thread,
+status filter, session isolation, and Codex thread binding.
+
+Imported papers keep:
+
+- `source.pdf`, linked from the generated Markdown;
+- `paper.md`, used by the reader view;
+- extracted embedded images under `assets/`, referenced from `paper.md`.
+
+The current parser uses PDF text extraction and best-effort embedded image
+extraction. It does not yet perform OCR, translate into bilingual columns, or
+reconstruct complex figures/tables perfectly.
 
 Each inline comment also has an intent:
 

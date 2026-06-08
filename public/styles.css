@@ -189,6 +189,62 @@ body {
   gap: 10px;
 }
 
+.paper-import-form {
+  align-items: center;
+  background: #f8fcfb;
+  border: 1px solid var(--panel-border);
+  border-radius: 7px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  margin-bottom: 12px;
+  padding: 12px;
+}
+
+.paper-import-form h2 {
+  font-size: 15px;
+  margin: 0 0 4px;
+}
+
+.paper-import-form p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
+
+.paper-file-picker {
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid var(--panel-border);
+  border-radius: 7px;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 13px;
+  min-height: 34px;
+  overflow: hidden;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.paper-file-picker:hover {
+  border-color: var(--panel-border-strong);
+}
+
+.paper-file-picker input {
+  height: 1px;
+  opacity: 0;
+  position: absolute;
+  width: 1px;
+}
+
+.paper-import-status {
+  grid-column: 1 / -1;
+}
+
+.paper-import-status.is-error {
+  color: var(--danger);
+}
+
 .session-card {
   align-items: center;
   border: 1px solid var(--panel-border);
@@ -1306,6 +1362,126 @@ button.danger:hover {
   padding: 8px 16px 10px 0;
 }
 
+.paper-file {
+  background: #fffdf8;
+}
+
+.paper-file-header {
+  min-height: 48px;
+}
+
+.paper-body {
+  margin: 0 auto;
+  max-width: 920px;
+  padding: 28px 32px 56px;
+}
+
+.paper-line {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 28px minmax(0, 1fr);
+  position: relative;
+}
+
+.paper-line:hover {
+  background: #f8fbf8;
+}
+
+.paper-line.has-comment {
+  background: var(--line-comment);
+}
+
+.paper-line.is-blank {
+  min-height: 12px;
+}
+
+.paper-line .line-comment-button {
+  height: 24px;
+  margin-top: 2px;
+  min-height: 24px;
+  width: 24px;
+}
+
+.paper-line:hover .line-comment-button,
+.paper-line.has-comment .line-comment-button {
+  opacity: 1;
+}
+
+.paper-heading,
+.paper-text,
+.paper-quote,
+.paper-list-item {
+  letter-spacing: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.paper-heading {
+  color: #14272d;
+  font-family: Georgia, "Times New Roman", "Noto Serif", serif;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.35;
+  padding: 16px 0 8px;
+}
+
+h2.paper-heading {
+  border-bottom: 1px solid #d9e8e7;
+  font-size: 24px;
+  margin: 18px 0 8px;
+}
+
+.paper-text,
+.paper-list-item,
+.paper-quote {
+  color: #1c2a31;
+  font-family: Georgia, "Times New Roman", "Noto Serif", serif;
+  font-size: 17px;
+  line-height: 1.72;
+  padding: 3px 0;
+}
+
+.paper-spacer {
+  min-height: 10px;
+}
+
+.paper-quote {
+  border-left: 3px solid var(--accent);
+  color: #435a61;
+  padding-left: 12px;
+}
+
+.paper-list-item::before {
+  color: var(--accent);
+  content: "•";
+  margin-right: 8px;
+}
+
+.paper-image {
+  margin: 16px 0;
+}
+
+.paper-image img {
+  background: #ffffff;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  display: block;
+  max-height: 620px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.paper-image figcaption {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.paper-comments {
+  grid-column: 2;
+  padding: 4px 0 10px;
+}
+
 .syntax-comment {
   color: var(--syntax-comment);
 }
@@ -1749,8 +1925,15 @@ button:focus {
 
   .repo-input-row,
   .repo-summary,
+  .paper-import-form,
   .session-card {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .paper-file-picker,
+  .paper-import-form button {
+    justify-content: center;
+    width: 100%;
   }
 
   .topbar {
@@ -1795,5 +1978,15 @@ button:focus {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(180px, 28vh) minmax(0, 1fr);
     padding: 10px;
+  }
+
+  .paper-body {
+    padding: 20px 14px 40px;
+  }
+
+  .paper-text,
+  .paper-list-item,
+  .paper-quote {
+    font-size: 16px;
   }
 }
