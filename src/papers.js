@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { ImageKind, OPS, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { PNG } from "pngjs";
 import { normalizeRepoPath, resolveGitDir } from "./comments.js";
 
@@ -10,6 +9,7 @@ const MARKDOWN_FILE = "paper.md";
 const METADATA_FILE = "paper.json";
 const SOURCE_FILE = "source.pdf";
 const ASSETS_DIR = "assets";
+let pdfJsModule = null;
 
 export function papersRoot(repoRoot) {
   return path.join(resolveGitDir(repoRoot), "inline-chat", PAPER_DIR);
@@ -154,6 +154,7 @@ function normalizePaperId(value) {
 }
 
 async function parsePdf(buffer, { paperId, assetsDir }) {
+  const { getDocument } = await loadPdfJs();
   const loadingTask = getDocument({
     data: new Uint8Array(buffer),
     disableFontFace: true,
@@ -219,6 +220,7 @@ async function extractTextLines(page) {
 }
 
 async function extractPageImages(page, { pageNumber, assetsDir }) {
+  const { ImageKind, OPS } = await loadPdfJs();
   const operatorList = await page.getOperatorList();
   const images = [];
   const seen = new Set();
@@ -313,6 +315,16 @@ function sanitizeFileName(fileName) {
 
 function isPdf(buffer) {
   return buffer.subarray(0, 5).toString("utf8") === "%PDF-";
+}
+
+async function loadPdfJs() {
+  if (pdfJsModule) return pdfJsModule;
+  const canvas = await import("@napi-rs/canvas");
+  globalThis.DOMMatrix ??= canvas.DOMMatrix;
+  globalThis.ImageData ??= canvas.ImageData;
+  globalThis.Path2D ??= canvas.Path2D;
+  pdfJsModule = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  return pdfJsModule;
 }
 
 function normalizeMarkdown(markdown) {
