@@ -1212,7 +1212,7 @@ function renderFoldRow(file, oldStart, newStart, count) {
 function renderExpandedFold(file, oldStart, newStart, count, key) {
   const fragment = document.createDocumentFragment();
   fragment.append(renderFoldToggle({
-    label: `${count} unmodified ${count === 1 ? "line" : "lines"}`,
+    label: "Hide unmodified lines",
     title: "Collapse unmodified lines",
     icon: "^",
     className: " is-expanded",

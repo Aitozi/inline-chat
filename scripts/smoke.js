@@ -68,6 +68,9 @@ fs.writeFileSync(path.join(otherDir, "other.js"), "const other = 2;\n", "utf8");
 
 const gitWrapperDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-git-"));
 const gitWrapper = path.join(gitWrapperDir, "git");
+const appScript = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+assert.match(appScript, /label: "Hide unmodified lines"/);
+assert.doesNotMatch(appScript, /function renderExpandedFold[\s\S]*label: `\$\{count\} unmodified/);
 fs.writeFileSync(
   gitWrapper,
   `#!/usr/bin/env sh
