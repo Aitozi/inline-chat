@@ -299,6 +299,15 @@ export function listComments(repoRoot, filters = {}) {
         message.updatedAt = event.createdAt;
       }
       comment.updatedAt = event.createdAt;
+    } else if (event.type === "codex_notification") {
+      const message = comment.thread.find((item) => item.id === event.messageId);
+      if (message) {
+        message.codexNotification = {
+          ...event.notification,
+          createdAt: event.createdAt,
+        };
+      }
+      comment.updatedAt = event.createdAt;
     } else if (event.type === "status_changed") {
       comment.status = event.status;
       comment.updatedAt = event.createdAt;
@@ -311,7 +320,12 @@ export function listComments(repoRoot, filters = {}) {
     .filter((comment) => !filters.sessionId || comment.sessionId === filters.sessionId)
     .map((comment) => {
       const match = reviewTargetMatch(comment.reviewTarget, filters.reviewTarget);
-      return match.matches ? { ...comment, targetChanged: match.targetChanged } : null;
+      if (!match.matches) return null;
+      return {
+        ...comment,
+        targetChanged: match.targetChanged,
+        pendingCodex: latestPendingCodexNotification(comment),
+      };
     })
     .filter(Boolean)
     .sort((a, b) => {
@@ -319,6 +333,12 @@ export function listComments(repoRoot, filters = {}) {
       if (fileCompare !== 0) return fileCompare;
       return a.startLine - b.startLine;
     });
+}
+
+function latestPendingCodexNotification(comment) {
+  const latest = comment.thread.at(-1);
+  if (!latest || latest.author !== "user" || !latest.codexNotification) return null;
+  return latest.codexNotification.status === "sent" ? latest.codexNotification : null;
 }
 
 export function getComment(repoRoot, id) {
@@ -376,6 +396,36 @@ export function addReply(repoRoot, commentId, input) {
     },
   }, comment.sessionId);
   return getComment(repoRoot, commentId);
+}
+
+export function recordCodexNotification(repoRoot, commentId, input = {}) {
+  const comment = getComment(repoRoot, commentId);
+  const messageId = input.messageId ?? comment.thread.at(-1)?.id;
+  if (!messageId) throw new Error(`Comment has no messages: ${commentId}`);
+  if (!comment.thread.some((message) => message.id === messageId)) {
+    throw new Error(`Message not found in comment ${commentId}: ${messageId}`);
+  }
+  const status = normalizeCodexNotificationStatus(input);
+  appendEvent(repoRoot, {
+    type: "codex_notification",
+    commentId,
+    messageId,
+    notification: {
+      status,
+      ok: Boolean(input.ok),
+      skipped: Boolean(input.skipped),
+      threadId: input.threadId ?? null,
+      turnId: input.turnId ?? null,
+      error: input.error ?? null,
+    },
+  }, comment.sessionId);
+  return getComment(repoRoot, commentId);
+}
+
+function normalizeCodexNotificationStatus(input) {
+  if (input.ok) return "sent";
+  if (input.skipped) return "skipped";
+  return "failed";
 }
 
 export function updateMessage(repoRoot, commentId, input) {

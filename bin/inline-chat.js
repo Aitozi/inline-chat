@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { startServer } from "../server/index.js";
 import {
   addReply,
@@ -14,11 +16,17 @@ import {
 } from "../src/comments.js";
 import { migrateLegacyCommentsToSessions } from "../src/sessions.js";
 
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+
 function printUsage() {
   console.log(`inline-chat
 
 Usage:
   inline-chat serve [--port 48000] [--repo .]
+  inline-chat service start [--port 48000] [--repo .]
+  inline-chat service restart [--port 48000] [--repo .]
+  inline-chat service stop [--port 48000]
+  inline-chat service status [--port 48000]
   inline-chat url [--port 48000] [--repo .]
   inline-chat stop [--port 48000]
   inline-chat comments list [--open] [--json] [--session <id>] [--repo .]
@@ -49,6 +57,10 @@ function requireFlag(args, name) {
     throw new Error(`Missing required flag: ${name}`);
   }
   return value;
+}
+
+function readBodyFlag(args) {
+  return requireFlag(args, "--body").replace(/\\n/g, "\n");
 }
 
 function output(value, asJson) {
@@ -166,6 +178,59 @@ function listListeningPids(port) {
   }
 }
 
+function screenSessionName(port) {
+  return `inline-chat-${port}`;
+}
+
+function serviceLogPath(port) {
+  return `/tmp/inline-chat-${port}.log`;
+}
+
+function servicePidPath(port) {
+  return `/tmp/inline-chat-${port}.pid`;
+}
+
+function screenListOutput() {
+  try {
+    return execFileSync("screen", ["-ls"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    return `${error.stdout ?? ""}${error.stderr ?? ""}`;
+  }
+}
+
+function hasScreenSession(name) {
+  return screenListOutput().split("\n").some((line) => line.includes(`.${name}`) || line.includes(`\t${name}`));
+}
+
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\\''")}'`;
+}
+
+function processCommand(pid) {
+  try {
+    return execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+function isInlineChatServeProcess(pid, port) {
+  const command = processCommand(pid);
+  return command.includes("inline-chat.js")
+    && command.includes(" serve")
+    && command.includes(`--port ${port}`);
+}
+
+function removeServicePid(port) {
+  fs.rmSync(servicePidPath(port), { force: true });
+}
+
 async function stopServer(port) {
   const repo = await assertInlineChatServer(port);
   const pids = listListeningPids(port);
@@ -176,6 +241,102 @@ async function stopServer(port) {
     process.kill(Number(pid), "SIGTERM");
   }
   return { port, pids, repoRoot: repo.repoRoot };
+}
+
+async function startService(args) {
+  const repoRoot = resolveRepoRoot(readFlag(args, "--repo", "."));
+  const port = readPort(args);
+  const existing = await existingInlineChatServer(port);
+  if (existing) {
+    console.log(`inline-chat already running: http://localhost:${port}`);
+    console.log(`Review URL: ${reviewUrl(repoRoot, port)}`);
+    console.log(`Repo: ${repoRoot}`);
+    console.log(`PID: ${listListeningPids(port).join(", ") || "unknown"}`);
+    return;
+  }
+
+  const logPath = serviceLogPath(port);
+  const pidPath = servicePidPath(port);
+  const output = fs.openSync(logPath, "a");
+  const child = spawn(process.execPath, [
+    SCRIPT_PATH,
+    "serve",
+    "--repo",
+    repoRoot,
+    "--port",
+    String(port),
+  ], {
+    detached: true,
+    stdio: ["ignore", output, output],
+  });
+  child.unref();
+  fs.closeSync(output);
+  fs.writeFileSync(pidPath, `${child.pid}\n`, "utf8");
+  await sleep(1000);
+  const started = await existingInlineChatServer(port);
+  if (!started) {
+    removeServicePid(port);
+    throw new Error(`inline-chat service did not start on port ${port}. Check ${logPath}.`);
+  }
+  console.log(`Started inline-chat service: http://localhost:${port}`);
+  console.log(`Review URL: ${reviewUrl(repoRoot, port)}`);
+  console.log(`Repo: ${repoRoot}`);
+  console.log(`PID: ${listListeningPids(port).join(", ") || "unknown"}`);
+  console.log(`Log: ${logPath}`);
+  console.log(`PID file: ${pidPath}`);
+}
+
+async function stopService(args) {
+  const port = readPort(args);
+  const sessionName = screenSessionName(port);
+  let stoppedServer = null;
+  try {
+    stoppedServer = await stopServer(port);
+  } catch (error) {
+    if (error.message !== `No service is listening on port ${port}.`) throw error;
+  }
+  const pidPath = servicePidPath(port);
+  if (!stoppedServer && fs.existsSync(pidPath)) {
+    const pid = Number(fs.readFileSync(pidPath, "utf8").trim());
+    if (Number.isInteger(pid) && isInlineChatServeProcess(pid, port)) {
+      process.kill(pid, "SIGTERM");
+      stoppedServer = { port, pids: [String(pid)], repoRoot: "unknown" };
+    }
+  }
+  spawnSync("screen", ["-S", sessionName, "-X", "quit"], { stdio: "ignore" });
+  removeServicePid(port);
+  if (stoppedServer) {
+    console.log(`Stopped inline-chat on port ${stoppedServer.port}: ${stoppedServer.pids.join(", ")}`);
+    console.log(`Repo: ${stoppedServer.repoRoot}`);
+    return;
+  }
+  console.log(`No inline-chat service was listening on port ${port}.`);
+}
+
+async function serviceStatus(args) {
+  const port = readPort(args);
+  const sessionName = screenSessionName(port);
+  const screen = hasScreenSession(sessionName);
+  const pidPath = servicePidPath(port);
+  const pids = listListeningPids(port);
+  const existing = await existingInlineChatServer(port);
+  if (existing) {
+    console.log(`inline-chat running: http://localhost:${port}`);
+    console.log(`Repo: ${existing.repoRoot}`);
+    console.log(`PID: ${pids.join(", ") || "unknown"}`);
+    console.log(`PID file: ${fs.existsSync(pidPath) ? pidPath : "not found"}`);
+    if (screen) console.log(`Legacy screen: ${sessionName}`);
+    return;
+  }
+  console.log(`inline-chat not running on port ${port}.`);
+  console.log(`PID file: ${fs.existsSync(pidPath) ? pidPath : "not found"}`);
+  if (screen) console.log(`Legacy screen: ${sessionName}`);
+}
+
+async function restartService(args) {
+  await stopService(args);
+  await sleep(500);
+  await startService(args);
 }
 
 function reviewUrl(repoRoot, port) {
@@ -214,6 +375,30 @@ async function main() {
       process.once("SIGINT", close);
       process.once("SIGTERM", close);
     });
+    return;
+  }
+
+  if (command === "service") {
+    const subcommand = args[1] ?? "status";
+    const serviceArgs = args.slice(2);
+    if (subcommand === "start") {
+      await startService(serviceArgs);
+      return;
+    }
+    if (subcommand === "stop") {
+      await stopService(serviceArgs);
+      return;
+    }
+    if (subcommand === "restart") {
+      await restartService(serviceArgs);
+      return;
+    }
+    if (subcommand === "status") {
+      await serviceStatus(serviceArgs);
+      return;
+    }
+    printUsage();
+    process.exitCode = 1;
     return;
   }
 
@@ -268,7 +453,7 @@ async function main() {
 
   if (subcommand === "create") {
     const filePath = requireFlag(args, "--file");
-    const body = requireFlag(args, "--body");
+    const body = readBodyFlag(args);
     const startLine = Number(requireFlag(args, "--line"));
     const comment = createComment(repoRoot, {
       filePath,
@@ -288,7 +473,7 @@ async function main() {
     const id = args[2];
     if (!id) throw new Error("Missing comment id.");
     const comment = addReply(repoRoot, id, {
-      body: requireFlag(args, "--body"),
+      body: readBodyFlag(args),
       author: readFlag(args, "--author", "codex"),
     });
     output(comment, asJson);
@@ -299,7 +484,7 @@ async function main() {
     const id = args[2];
     if (!id) throw new Error("Missing comment id.");
     const comment = updateMessage(repoRoot, id, {
-      body: requireFlag(args, "--body"),
+      body: readBodyFlag(args),
       messageId: readFlag(args, "--message"),
     });
     output(comment, asJson);

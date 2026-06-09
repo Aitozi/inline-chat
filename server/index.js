@@ -10,6 +10,7 @@ import {
   getComment,
   listComments,
   normalizeReviewTarget,
+  recordCodexNotification,
   resolveRepoRoot,
   updateMessage,
 } from "../src/comments.js";
@@ -37,12 +38,15 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
+const PDFJS_BUILD_DIR = path.resolve(__dirname, "../node_modules/pdfjs-dist/build");
 const defaultCodexNotifier = createCodexNotifier();
+const CODEX_RENOTIFY_AFTER_MS = 30_000;
 
 const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".pdf": "application/pdf",
   ".png": "image/png",
@@ -51,11 +55,12 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
 };
 
-export async function startServer({ repoRoot, port, codexNotifier = defaultCodexNotifier }) {
+export async function startServer({ repoRoot, port, codexNotifier = defaultCodexNotifier, baseUrl }) {
   const defaultRepoRoot = resolveRepoRoot(repoRoot ?? ".");
+  let replyBaseUrl = baseUrl;
   const server = http.createServer(async (request, response) => {
     try {
-      await routeRequest({ request, response, defaultRepoRoot, codexNotifier });
+      await routeRequest({ request, response, defaultRepoRoot, codexNotifier, replyBaseUrl });
     } catch (error) {
       sendJson(response, error.statusCode ?? 500, { error: error.message });
     }
@@ -65,14 +70,19 @@ export async function startServer({ repoRoot, port, codexNotifier = defaultCodex
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
   });
+  if (!replyBaseUrl) {
+    const address = server.address();
+    const actualPort = typeof address === "object" ? address.port : port;
+    replyBaseUrl = `http://127.0.0.1:${actualPort}`;
+  }
   return server;
 }
 
-async function routeRequest({ request, response, defaultRepoRoot, codexNotifier }) {
+async function routeRequest({ request, response, defaultRepoRoot, codexNotifier, replyBaseUrl }) {
   const url = new URL(request.url, "http://localhost");
   if (url.pathname.startsWith("/api/")) {
     const repoRoot = resolveRequestRepoRoot(url, defaultRepoRoot);
-    await routeApi({ request, response, repoRoot, url, codexNotifier });
+    await routeApi({ request, response, repoRoot, url, codexNotifier, replyBaseUrl });
     return;
   }
   serveStatic(response, url.pathname);
@@ -83,7 +93,7 @@ function resolveRequestRepoRoot(url, defaultRepoRoot) {
   return repo ? resolveRepoRoot(repo) : defaultRepoRoot;
 }
 
-async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
+async function routeApi({ request, response, repoRoot, url, codexNotifier, replyBaseUrl }) {
   if (request.method === "GET" && url.pathname === "/api/resolve-repo") {
     const input = url.searchParams.get("repo");
     if (!input) return sendJson(response, 400, { error: "Missing repo path." });
@@ -293,13 +303,38 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
     const body = await readBody(request);
     if (body.sessionId) getReviewSession(repoRoot, body.sessionId);
     const comment = createComment(repoRoot, { ...body, author: "user" });
-    const codexNotification = await notifyCodexForReply({
+    const codexNotification = await notifyAndRecordCodexForReply({
       repoRoot,
       comment,
       notify: body.notifyCodex !== false,
       codexNotifier,
+      replyBaseUrl,
     });
     sendJson(response, 201, { comment, codexNotification });
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/comments/notify-pending") {
+    const body = await readBody(request);
+    const sessionId = body.sessionId ?? url.searchParams.get("session");
+    if (!sessionId) return sendJson(response, 400, { error: "Missing session id." });
+    getReviewSession(repoRoot, sessionId);
+    const comments = listComments(repoRoot, { status: "open", sessionId });
+    const pending = comments.filter((comment) => shouldNotifyPendingCodexComment(comment));
+    const results = [];
+    for (const comment of pending) {
+      results.push({
+        commentId: comment.id,
+        codexNotification: await notifyAndRecordCodexForReply({
+          repoRoot,
+          comment,
+          notify: true,
+          codexNotifier,
+          replyBaseUrl,
+        }),
+      });
+    }
+    sendJson(response, 200, { notified: results });
     return;
   }
 
@@ -310,13 +345,28 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
       body: body.body,
       author: body.author ?? "codex",
     });
-    const codexNotification = await notifyCodexForReply({
+    const codexNotification = await notifyAndRecordCodexForReply({
       repoRoot,
       comment,
       notify: body.notifyCodex !== false,
       codexNotifier,
+      replyBaseUrl,
     });
     sendJson(response, 200, { comment, codexNotification });
+    return;
+  }
+
+  const notifyMatch = url.pathname.match(/^\/api\/comments\/([^/]+)\/notify$/);
+  if (request.method === "POST" && notifyMatch) {
+    const comment = getComment(repoRoot, decodeURIComponent(notifyMatch[1]));
+    const codexNotification = await notifyAndRecordCodexForReply({
+      repoRoot,
+      comment,
+      notify: true,
+      codexNotifier,
+      replyBaseUrl,
+    });
+    sendJson(response, 200, { comment: getComment(repoRoot, comment.id), codexNotification });
     return;
   }
 
@@ -348,7 +398,31 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier }) {
   sendJson(response, 404, { error: "Not found." });
 }
 
-async function notifyCodexForReply({ repoRoot, comment, notify, codexNotifier }) {
+function shouldNotifyPendingCodexComment(comment) {
+  const latest = comment.thread.at(-1);
+  if (!latest || latest.author !== "user") return false;
+  const notification = latest.codexNotification;
+  if (!notification) return true;
+  if (notification.status === "failed" || notification.status === "skipped") return true;
+  if (notification.status !== "sent") return false;
+  const sentAt = Date.parse(notification.createdAt ?? "");
+  if (!Number.isFinite(sentAt)) return true;
+  return Date.now() - sentAt >= CODEX_RENOTIFY_AFTER_MS;
+}
+
+async function notifyAndRecordCodexForReply({ repoRoot, comment, notify, codexNotifier, replyBaseUrl }) {
+  const latest = comment.thread.at(-1);
+  const codexNotification = await notifyCodexForReply({ repoRoot, comment, notify, codexNotifier, replyBaseUrl });
+  if (notify && latest?.author === "user") {
+    recordCodexNotification(repoRoot, comment.id, {
+      ...codexNotification,
+      messageId: latest.id,
+    });
+  }
+  return codexNotification;
+}
+
+async function notifyCodexForReply({ repoRoot, comment, notify, codexNotifier, replyBaseUrl }) {
   if (!notify || comment.thread.at(-1)?.author !== "user" || !comment.sessionId) {
     return { ok: false, skipped: true };
   }
@@ -361,6 +435,7 @@ async function notifyCodexForReply({ repoRoot, comment, notify, codexNotifier })
       repoRoot,
       session,
       comment,
+      replyBaseUrl,
     });
   } catch (error) {
     console.warn(`[inline-chat] Failed to notify Codex thread ${threadId}: ${error.message}`);
@@ -374,7 +449,9 @@ async function notifyCodexForReply({ repoRoot, comment, notify, codexNotifier })
 
 function readReviewTarget(repoRoot, url) {
   const sessionId = url.searchParams.get("session");
-  if (sessionId) return assertSupportedReviewTarget(getReviewSession(repoRoot, sessionId).reviewTarget);
+  if (sessionId) {
+    return refreshLiveReviewTarget(repoRoot, getReviewSession(repoRoot, sessionId).reviewTarget);
+  }
   return readReviewQuery(url);
 }
 
@@ -387,6 +464,25 @@ function assertSupportedReviewTarget(reviewTarget) {
   return reviewTarget;
 }
 
+function refreshLiveReviewTarget(repoRoot, reviewTarget) {
+  const supportedTarget = assertSupportedReviewTarget(reviewTarget);
+  if (supportedTarget.mode === "base") {
+    return normalizeReviewTarget(repoRoot, {
+      ...supportedTarget,
+      baseCommit: undefined,
+      headCommit: undefined,
+    });
+  }
+  if (supportedTarget.mode === "working") {
+    return normalizeReviewTarget(repoRoot, {
+      ...supportedTarget,
+      branch: undefined,
+      headCommit: undefined,
+    });
+  }
+  return normalizeReviewTarget(repoRoot, supportedTarget);
+}
+
 function assertRequestedReviewMode(input = {}) {
   if (input.mode && !["working", "base", "commit", "paper"].includes(input.mode)) {
     const error = new Error(`Unsupported review mode: ${input.mode}`);
@@ -396,12 +492,14 @@ function assertRequestedReviewMode(input = {}) {
 }
 
 function enrichSession(repoRoot, session) {
+  const reviewTarget = refreshLiveReviewTarget(repoRoot, session.reviewTarget);
   const comments = listComments(repoRoot, { sessionId: session.id });
-  const baseCommitSummary = session.reviewTarget.mode === "base"
-    ? getCommitSummary(repoRoot, session.reviewTarget.baseCommit)
+  const baseCommitSummary = reviewTarget.mode === "base"
+    ? getCommitSummary(repoRoot, reviewTarget.baseCommit)
     : null;
   return {
     ...session,
+    reviewTarget,
     baseCommitSummary,
     comments: {
       total: comments.length,
@@ -451,7 +549,13 @@ function resolveExistingRepoRoot(input) {
 }
 
 function serveStatic(response, pathname) {
-  const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  if (pathname.startsWith("/vendor/pdfjs/")) {
+    servePdfJsVendor(response, pathname);
+    return;
+  }
+  const relative = ["/", "/paper", "/paper/"].includes(pathname)
+    ? "index.html"
+    : pathname.replace(/^\/+/, "");
   const fullPath = path.resolve(PUBLIC_DIR, relative);
   const publicRoot = PUBLIC_DIR.endsWith(path.sep) ? PUBLIC_DIR : `${PUBLIC_DIR}${path.sep}`;
   if (fullPath !== PUBLIC_DIR && !fullPath.startsWith(publicRoot)) {
@@ -466,6 +570,22 @@ function serveStatic(response, pathname) {
   }
   const extension = path.extname(fullPath);
   serveFile(response, fullPath, extension);
+}
+
+function servePdfJsVendor(response, pathname) {
+  const fileName = pathname.split("/").at(-1);
+  if (!["pdf.mjs", "pdf.worker.mjs"].includes(fileName)) {
+    response.writeHead(404);
+    response.end("Not found");
+    return;
+  }
+  const fullPath = path.join(PDFJS_BUILD_DIR, fileName);
+  if (!fs.existsSync(fullPath)) {
+    response.writeHead(404);
+    response.end("Not found");
+    return;
+  }
+  serveFile(response, fullPath, ".mjs");
 }
 
 function serveFile(response, fullPath, extension = path.extname(fullPath)) {

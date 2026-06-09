@@ -37,7 +37,11 @@ export async function importPdfPaper(repoRoot, input = {}) {
   fs.mkdirSync(assetsDir, { recursive: true });
   fs.writeFileSync(path.join(dir, SOURCE_FILE), buffer);
 
-  const parsed = await parsePdf(buffer, { paperId: id, assetsDir });
+  const parsed = await parsePdf(buffer, {
+    paperId: id,
+    assetsDir,
+    extractImages: input.extractImages !== false,
+  });
   const title = parsed.title || titleFromFileName(fileName);
   const markdown = normalizeMarkdown([
     `# ${title}`,
@@ -153,7 +157,7 @@ function normalizePaperId(value) {
   return id;
 }
 
-async function parsePdf(buffer, { paperId, assetsDir }) {
+async function parsePdf(buffer, { paperId, assetsDir, extractImages = true }) {
   const { getDocument } = await loadPdfJs();
   const loadingTask = getDocument({
     data: new Uint8Array(buffer),
@@ -170,7 +174,7 @@ async function parsePdf(buffer, { paperId, assetsDir }) {
     const page = await pdf.getPage(pageNumber);
     const textLines = await extractTextLines(page);
     if (!title) title = inferTitle(textLines);
-    const pageImages = await extractPageImages(page, { pageNumber, assetsDir });
+    const pageImages = extractImages ? await extractPageImages(page, { pageNumber, assetsDir }) : [];
     images.push(...pageImages);
 
     pageMarkdown.push(`## Page ${pageNumber}`, "");
@@ -237,7 +241,7 @@ async function extractPageImages(page, { pageNumber, assetsDir }) {
     } else if (fn === OPS.paintInlineImageXObject) {
       imageData = args[0];
     }
-    const png = imageData ? imageToPng(imageData) : null;
+    const png = imageData ? imageToPng(imageData, ImageKind) : null;
     if (!png) continue;
     const fileName = `page-${pageNumber}-image-${images.length + 1}.png`;
     const relativePath = `${ASSETS_DIR}/${fileName}`;
@@ -263,7 +267,7 @@ function getPdfObject(objects, name) {
   });
 }
 
-function imageToPng(image) {
+function imageToPng(image, ImageKind) {
   if (!image?.data || !image.width || !image.height) return null;
   const png = new PNG({ width: image.width, height: image.height });
   const data = image.data;

@@ -104,6 +104,23 @@ body {
   padding: 16px;
 }
 
+.mode-switch {
+  display: flex;
+  justify-content: flex-end;
+  margin: 10px 0 0;
+}
+
+.mode-switch a {
+  color: var(--accent-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.mode-switch a:hover {
+  text-decoration: underline;
+}
+
 .repo-input-label {
   color: var(--muted);
   display: block;
@@ -230,6 +247,22 @@ body {
   border-color: var(--panel-border-strong);
 }
 
+.paper-import-option {
+  align-items: center;
+  color: var(--muted);
+  display: inline-flex;
+  font-size: 13px;
+  gap: 6px;
+  min-height: 34px;
+  white-space: nowrap;
+}
+
+.paper-import-option input {
+  min-height: 0;
+  min-width: 0;
+  width: 16px;
+}
+
 .paper-file-picker input {
   height: 1px;
   opacity: 0;
@@ -238,11 +271,23 @@ body {
 }
 
 .paper-import-status {
+  background: #edf8f5;
+  border: 1px solid #b9dfdc;
+  border-radius: 7px;
+  color: var(--accent-strong);
   grid-column: 1 / -1;
+  line-height: 1.4;
+  padding: 8px 10px;
 }
 
 .paper-import-status.is-error {
+  background: #fff0ee;
+  border-color: #f0b8b2;
   color: var(--danger);
+}
+
+.paper-import-form[aria-busy="true"] {
+  border-color: var(--accent);
 }
 
 .session-card {
@@ -1482,6 +1527,150 @@ h2.paper-heading {
   padding: 4px 0 10px;
 }
 
+.paper-pdf-viewer {
+  background: #eef5f4;
+  border-bottom: 1px solid var(--panel-border);
+  padding: 20px 14px 28px;
+}
+
+.paper-pdf-status {
+  color: var(--muted);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  margin: 0 auto;
+  max-width: 920px;
+  padding: 12px 0;
+}
+
+.paper-pdf-status.is-error {
+  color: var(--danger);
+}
+
+.pdf-pages {
+  display: grid;
+  gap: 22px;
+  justify-items: center;
+}
+
+.pdf-page {
+  scroll-margin-top: 58px;
+  width: min(100%, 1040px);
+}
+
+.pdf-page-toolbar {
+  align-items: center;
+  color: #455c64;
+  display: flex;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 8px;
+  justify-content: center;
+  margin: 0 0 6px;
+}
+
+.pdf-page-toolbar .line-comment-button {
+  background: #ffffff;
+  border: 1px solid var(--panel-border);
+  color: var(--accent-strong);
+  height: 28px;
+  min-height: 28px;
+  opacity: 1;
+  width: 28px;
+}
+
+.pdf-page-toolbar .line-comment-button:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.pdf-page-frame {
+  background: #ffffff;
+  border: 1px solid #b9ced1;
+  box-shadow: 0 10px 24px rgba(23, 66, 83, 0.14);
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  position: relative;
+  width: fit-content;
+}
+
+.pdf-canvas {
+  cursor: crosshair;
+  display: block;
+  height: auto;
+  max-width: 100%;
+}
+
+.pdf-page-overlay {
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+.pdf-comment-marker {
+  background: var(--accent);
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgba(23, 66, 83, 0.3);
+  height: 16px;
+  min-height: 16px;
+  padding: 0;
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 16px;
+}
+
+.pdf-comment-marker:hover {
+  background: var(--accent-strong);
+}
+
+.pdf-comment-marker.is-resolved {
+  background: var(--resolved);
+}
+
+.pdf-comments {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  margin: 10px auto 0;
+  max-width: 760px;
+  padding: 0;
+}
+
+.paper-markdown-details {
+  background: #fffdf8;
+  border-top: 1px solid var(--panel-border);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+}
+
+.paper-markdown-details summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 auto;
+  max-width: 920px;
+  padding: 12px 32px;
+}
+
+.paper-markdown-fallback {
+  border-top: 1px solid #e4eeee;
+  padding-top: 18px;
+}
+
+.paper-line.is-static {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.paper-line.is-static:hover {
+  background: transparent;
+}
+
 .syntax-comment {
   color: var(--syntax-comment);
 }
@@ -1792,6 +1981,31 @@ button:focus {
   white-space: normal;
 }
 
+.codex-delivery {
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 6px;
+  padding: 4px 6px;
+}
+
+.codex-delivery.sent {
+  background: var(--accent-soft);
+  border-color: #8dd9cd;
+  color: var(--accent-strong);
+}
+
+.codex-delivery.failed {
+  background: #fff3f3;
+  border-color: #f0b7b7;
+  color: var(--danger);
+}
+
+.codex-delivery.skipped {
+  background: var(--panel-subtle);
+}
+
 .structured-message {
   display: grid;
   gap: 6px;
@@ -1846,6 +2060,10 @@ button:focus {
 
 .comment-actions button[data-action="resolve"] {
   color: var(--resolved);
+}
+
+.comment-actions button[data-action="retry-codex"] {
+  color: var(--accent-strong);
 }
 
 .comment-actions button[data-action="delete"],

@@ -9,6 +9,10 @@
   "scripts": {
     "start": "node ./bin/inline-chat.js serve",
     "cli": "node ./bin/inline-chat.js",
+    "service:start": "node ./bin/inline-chat.js service start",
+    "service:restart": "node ./bin/inline-chat.js service restart",
+    "service:stop": "node ./bin/inline-chat.js service stop",
+    "service:status": "node ./bin/inline-chat.js service status",
     "smoke": "node ./scripts/smoke.js"
   },
   "engines": {

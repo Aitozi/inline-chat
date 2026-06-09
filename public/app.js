@@ -1,11 +1,20 @@
 const pageParams = new URLSearchParams(window.location.search);
+const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
+const appMode = pageParams.get("tool") === "paper" || pathname === "/paper" || pathname === "/paper.html"
+  ? "paper"
+  : "review";
+const appName = appMode === "paper" ? "inline-paper" : "inline-chat";
 const repoParam = pageParams.get("repo") ?? "";
 const sessionParam = pageParams.get("session") ?? "";
 const codexThreadParam = pageParams.get("codexThread") ?? pageParams.get("threadId") ?? "";
-const storagePrefix = `inline-chat.${repoParam || "default"}.review`;
+const storagePrefix = `${appName}.${repoParam || "default"}.review`;
 const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
+const CODEX_REPLY_POLL_INTERVAL_MS = 5000;
+const CODEX_REPLY_POLL_WINDOW_MS = 120000;
+let pdfJsBrowserModule = null;
 
 const state = {
+  appMode,
   repoParam,
   sessionParam,
   codexThreadParam,
@@ -38,6 +47,9 @@ const state = {
   branchSearchToken: 0,
   branchSearchTimer: null,
   paperImporting: false,
+  pdfRenderToken: 0,
+  codexReplyPollTimer: null,
+  codexReplyPollDeadline: 0,
 };
 
 const elements = {
@@ -50,10 +62,12 @@ const elements = {
   repoSummary: document.querySelector("#repoSummary"),
   repoSummaryPath: document.querySelector("#repoSummaryPath"),
   changeRepoButton: document.querySelector("#changeRepoButton"),
+  modeSwitchLink: document.querySelector("#modeSwitchLink"),
   sessionPicker: document.querySelector("#sessionPicker"),
   sessionList: document.querySelector("#sessionList"),
   paperImportForm: document.querySelector("#paperImportForm"),
   paperFileInput: document.querySelector("#paperFileInput"),
+  paperExtractImagesInput: document.querySelector("#paperExtractImagesInput"),
   importPaperButton: document.querySelector("#importPaperButton"),
   paperImportStatus: document.querySelector("#paperImportStatus"),
   newSessionButton: document.querySelector("#newSessionButton"),
@@ -96,6 +110,8 @@ const elements = {
   commentFormTemplate: document.querySelector("#commentFormTemplate"),
 };
 
+renderAppModeChrome();
+
 if (!state.repoParam) {
   showRepoLauncher();
 } else if (!state.sessionParam) {
@@ -110,7 +126,7 @@ function showRepoLauncher() {
   elements.repoForm.hidden = false;
   elements.repoSummary.hidden = true;
   elements.sessionPicker.hidden = true;
-  elements.repoInput.value = localStorage.getItem("inline-chat.lastRepo") ?? "";
+  elements.repoInput.value = localStorage.getItem(`${appName}.lastRepo`) ?? localStorage.getItem("inline-chat.lastRepo") ?? "";
   elements.repoInput.focus();
 }
 
@@ -120,10 +136,11 @@ async function showSessionPicker() {
   elements.repoForm.hidden = true;
   elements.repoSummary.hidden = false;
   elements.sessionPicker.hidden = false;
+  elements.paperImportForm.hidden = state.appMode !== "paper";
   elements.repoInput.value = state.repoParam;
   elements.repoSummaryPath.textContent = state.repoParam;
   elements.repoSummaryPath.title = state.repoParam;
-  localStorage.setItem("inline-chat.lastRepo", state.repoParam);
+  localStorage.setItem(`${appName}.lastRepo`, state.repoParam);
   setNewSessionControlsExpanded(false);
   renderNewSessionControls();
   await loadSessions();
@@ -134,11 +151,52 @@ async function startReview() {
   elements.appShell.hidden = false;
   if (state.sessionParam) {
     const payload = await getJson(`/api/sessions/${encodeURIComponent(state.sessionParam)}`);
+    if (redirectToSessionMode(payload.session)) return;
     state.currentSession = payload.session;
     await bindCodexThreadFromUrl();
     state.review = reviewStateFromTarget(payload.session.reviewTarget);
   }
-  await refresh();
+  await refresh({ triggerCodex: true });
+}
+
+function redirectToSessionMode(session) {
+  const expectedMode = session.reviewTarget?.mode === "paper" ? "paper" : "review";
+  if (expectedMode === state.appMode) return false;
+  const url = new URL(window.location.href);
+  url.pathname = expectedMode === "paper" ? "/paper" : "/";
+  window.location.replace(url.toString());
+  return true;
+}
+
+function renderAppModeChrome() {
+  document.body.dataset.appMode = state.appMode;
+  document.title = appName;
+  for (const label of document.querySelectorAll(".brand-title span")) {
+    label.textContent = appName;
+  }
+  const launcherCopy = document.querySelector(".launcher-header p");
+  if (launcherCopy) {
+    launcherCopy.textContent = state.appMode === "paper"
+      ? "Open a local repository for paper reading sessions."
+      : "Open a local git repository for code review.";
+  }
+  const sessionTitle = document.querySelector(".session-picker-header h2");
+  if (sessionTitle) {
+    sessionTitle.textContent = state.appMode === "paper" ? "Paper sessions" : "Review sessions";
+  }
+  if (elements.modeSwitchLink) {
+    const targetMode = state.appMode === "paper" ? "review" : "paper";
+    const url = new URL(window.location.href);
+    url.pathname = targetMode === "paper" ? "/paper" : "/";
+    url.searchParams.delete("session");
+    url.searchParams.delete("tool");
+    elements.modeSwitchLink.href = url.toString();
+    elements.modeSwitchLink.textContent = targetMode === "paper" ? "Open paper reader" : "Open code review";
+  }
+}
+
+function entryPath() {
+  return state.appMode === "paper" ? "/paper" : "/";
 }
 
 elements.repoForm.addEventListener("submit", async (event) => {
@@ -151,8 +209,9 @@ elements.repoForm.addEventListener("submit", async (event) => {
   elements.repoFormError.hidden = true;
   try {
     const payload = await getJson(`/api/resolve-repo?repo=${encodeURIComponent(input)}`);
-    localStorage.setItem("inline-chat.lastRepo", payload.repoRoot);
+    localStorage.setItem(`${appName}.lastRepo`, payload.repoRoot);
     const url = new URL(window.location.href);
+    url.pathname = entryPath();
     url.searchParams.set("repo", payload.repoRoot);
     window.location.href = url.toString();
   } catch (error) {
@@ -181,13 +240,23 @@ async function loadSessions() {
 
 function renderSessionPicker() {
   elements.sessionList.replaceChildren();
-  if (state.sessions.length === 0) {
-    elements.sessionList.append(el("div", { className: "session-empty" }, "No review sessions yet."));
+  const sessions = visibleSessions();
+  if (sessions.length === 0) {
+    elements.sessionList.append(el("div", { className: "session-empty" }, state.appMode === "paper"
+      ? "No paper sessions yet. Import a PDF to start."
+      : "No review sessions yet."));
     return;
   }
-  for (const session of state.sessions) {
+  for (const session of sessions) {
     elements.sessionList.append(renderSessionCard(session));
   }
+}
+
+function visibleSessions() {
+  return state.sessions.filter((session) => {
+    const isPaper = session.reviewTarget?.mode === "paper";
+    return state.appMode === "paper" ? isPaper : !isPaper;
+  });
 }
 
 function renderNewSessionControls() {
@@ -207,6 +276,11 @@ function renderNewSessionControls() {
 }
 
 function setNewSessionControlsExpanded(expanded) {
+  if (state.appMode === "paper") {
+    elements.newSessionControls.hidden = true;
+    elements.newSessionButton.hidden = true;
+    return;
+  }
   elements.newSessionControls.hidden = !expanded;
   elements.newSessionButton.hidden = expanded;
   if (expanded) renderNewSessionControls();
@@ -254,6 +328,7 @@ async function deleteSession(session) {
 
 function openSession(sessionId) {
   const url = new URL(window.location.href);
+  url.pathname = entryPath();
   url.searchParams.set("repo", state.repoParam);
   url.searchParams.set("session", sessionId);
   window.location.href = url.toString();
@@ -297,6 +372,11 @@ elements.newSessionButton.addEventListener("click", async () => {
   setNewSessionControlsExpanded(true);
 });
 elements.paperImportForm.addEventListener("submit", importPaperPdf);
+elements.paperFileInput.addEventListener("change", () => {
+  const file = elements.paperFileInput.files?.[0];
+  if (file) setPaperImportStatus(`Selected ${file.name}`);
+  else clearPaperImportStatus();
+});
 elements.cancelNewSessionButton.addEventListener("click", () => {
   setNewSessionControlsExpanded(false);
 });
@@ -307,11 +387,13 @@ elements.createSessionButton.addEventListener("click", async () => {
 });
 elements.sessionsButton.addEventListener("click", () => {
   const url = new URL(window.location.href);
+  url.pathname = entryPath();
   url.searchParams.delete("session");
   window.location.href = url.toString();
 });
 elements.changeRepoButton.addEventListener("click", () => {
   const url = new URL(window.location.href);
+  url.pathname = entryPath();
   url.searchParams.delete("repo");
   url.searchParams.delete("session");
   window.location.href = url.toString();
@@ -337,12 +419,19 @@ async function importPaperPdf(event) {
 
   state.paperImporting = true;
   elements.importPaperButton.disabled = true;
-  setPaperImportStatus("Parsing PDF...");
+  elements.importPaperButton.textContent = "Parsing...";
+  elements.paperImportForm.setAttribute("aria-busy", "true");
+  setPaperImportStatus(`Reading ${file.name}...`);
   try {
     const dataBase64 = await fileToBase64(file);
+    const extractImages = elements.paperExtractImagesInput.checked;
+    setPaperImportStatus(extractImages
+      ? `Parsing ${file.name} and extracting images. This can take a while for image-heavy PDFs...`
+      : `Parsing ${file.name} into Markdown...`);
     const payload = await postJson("/api/papers/import", {
       fileName: file.name,
       dataBase64,
+      extractImages,
       codex: state.codexThreadParam ? { threadId: state.codexThreadParam, source: "url" } : undefined,
     });
     setPaperImportStatus(`Imported ${payload.paper.pageCount} pages.`);
@@ -352,6 +441,8 @@ async function importPaperPdf(event) {
   } finally {
     state.paperImporting = false;
     elements.importPaperButton.disabled = false;
+    elements.importPaperButton.textContent = "Import";
+    elements.paperImportForm.removeAttribute("aria-busy");
   }
 }
 
@@ -359,6 +450,12 @@ function setPaperImportStatus(message, isError = false) {
   elements.paperImportStatus.hidden = false;
   elements.paperImportStatus.textContent = message;
   elements.paperImportStatus.classList.toggle("is-error", isError);
+}
+
+function clearPaperImportStatus() {
+  elements.paperImportStatus.hidden = true;
+  elements.paperImportStatus.textContent = "";
+  elements.paperImportStatus.classList.remove("is-error");
 }
 
 async function fileToBase64(file) {
@@ -372,7 +469,7 @@ async function fileToBase64(file) {
   return btoa(binary);
 }
 
-elements.refreshButton.addEventListener("click", () => refresh());
+elements.refreshButton.addEventListener("click", () => refresh({ triggerCodex: true }));
 elements.codexThreadForm.addEventListener("submit", bindCodexThread);
 elements.prevCommentButton.addEventListener("click", () => jumpComment("previous"));
 elements.nextCommentButton.addEventListener("click", () => jumpComment("next"));
@@ -421,6 +518,10 @@ async function refresh(options = {}) {
   state.reviewCommits = diff.commits ?? { current: null, base: null };
   loadReviewedFiles();
   await loadCurrentComments();
+  const notifyPendingResult = options.triggerCodex ? await notifyPendingCodexComments() : null;
+  if (notifyPendingResult?.notified?.length) {
+    await loadCurrentComments();
+  }
   state.expandedFolds.clear();
   state.loadingFolds.clear();
   state.foldErrors.clear();
@@ -439,6 +540,11 @@ async function refresh(options = {}) {
   updateCommentJumpControls();
   if (scrollState) restoreScrollState(scrollState);
   loadReviewRefs();
+  if (notifyPendingResult?.notified?.some((item) => item.codexNotification?.ok)) {
+    renderCodexThreadBinding("Waiting for reply...");
+    scheduleCodexReplyPoll({ restart: true });
+  }
+  syncCodexReplyPolling();
 }
 
 async function loadCurrentComments() {
@@ -447,6 +553,15 @@ async function loadCurrentComments() {
     getJson(`/api/comments?${commentParams({ scope: "all" })}`),
   ]);
   state.comments = annotateComments(currentComments.comments, allComments.comments);
+}
+
+async function notifyPendingCodexComments() {
+  if (!state.currentSession?.id || !state.currentSession?.codex?.threadId) {
+    return null;
+  }
+  return postJson("/api/comments/notify-pending", {
+    sessionId: state.currentSession.id,
+  });
 }
 
 function captureScrollState() {
@@ -647,8 +762,9 @@ function diffTotals() {
 }
 
 function renderReviewControls() {
-  elements.reviewMode.value = state.review.mode;
   const isPaper = state.review.mode === "paper";
+  elements.reviewMode.closest(".control").hidden = isPaper;
+  if (!isPaper) elements.reviewMode.value = state.review.mode;
   elements.baseControl.hidden = isPaper || state.review.mode !== "base";
   elements.commitControl.hidden = isPaper || state.review.mode !== "commit";
   elements.baseRef.value = state.review.base;
@@ -1049,27 +1165,153 @@ function renderPaperFile(file) {
     el("span", { className: "diff-file-stats" }, `${paper.pageCount ?? 0} pages · ${paper.imageCount ?? 0} images`),
   ));
 
-  const body = el("div", { className: "paper-body" });
+  const viewer = el("div", { className: "paper-pdf-viewer" },
+    el("div", { className: "paper-pdf-status" }, "Loading original PDF..."),
+  );
+  card.append(viewer);
+  renderPdfDocument(file, viewer);
+
+  const body = el("div", { className: "paper-body paper-markdown-fallback" });
   for (const hunk of file.hunks) {
     for (const line of hunk.lines) {
-      body.append(renderPaperLine(file, line));
+      body.append(renderPaperLine(file, line, { interactive: false }));
     }
   }
-  card.append(body);
+  card.append(el("details", { className: "paper-markdown-details" },
+    el("summary", {}, "Extracted Markdown"),
+    body,
+  ));
   return card;
 }
 
-function renderPaperLine(file, line) {
-  const comments = line.newLine ? commentsForLine(file.path, line.newLine) : [];
-  const row = el("div", {
-    className: `paper-line${comments.length ? " has-comment" : ""}${line.content.trim() ? "" : " is-blank"}`,
-    id: line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
+async function renderPdfDocument(file, viewer) {
+  const paper = file.paper ?? {};
+  const token = ++state.pdfRenderToken;
+  try {
+    const pdfjs = await loadPdfJsBrowser();
+    if (token !== state.pdfRenderToken) return;
+    const task = pdfjs.getDocument({
+      url: paperAssetUrl(paper.id, paper.sourceFile || "source.pdf"),
+      withCredentials: false,
+    });
+    const pdf = await task.promise;
+    if (token !== state.pdfRenderToken) return;
+
+    const pages = el("div", { className: "pdf-pages" });
+    viewer.replaceChildren(pages);
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const pageShell = renderPdfPageShell(file, pageNumber);
+      pages.append(pageShell);
+      const page = await pdf.getPage(pageNumber);
+      const viewport = page.getViewport({ scale: pdfPageScale(page) });
+      const canvas = pageShell.querySelector("canvas");
+      const context = canvas.getContext("2d");
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      await page.render({ canvasContext: context, viewport }).promise;
+    }
+  } catch (error) {
+    viewer.replaceChildren(el("div", { className: "paper-pdf-status is-error" }, `Could not render PDF: ${error.message}`));
+  }
+}
+
+function renderPdfPageShell(file, pageNumber) {
+  const line = {
+    type: "context",
+    oldLine: pageNumber,
+    newLine: pageNumber,
+    content: `PDF page ${pageNumber}`,
+    pdfPage: pageNumber,
+  };
+  const comments = commentsForLine(file.path, pageNumber);
+  const canvas = el("canvas", { className: "pdf-canvas", "aria-label": `PDF page ${pageNumber}` });
+  canvas.addEventListener("click", (event) => {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    openInlineForm(file, {
+      ...line,
+      pdfPoint: {
+        x: Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)),
+        y: Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100)),
+      },
+    });
   });
-  row.append(
-    line.newLine ? lineCommentButton(file, line) : el("div", { className: "line-comment-spacer" }, ""),
-    renderPaperMarkdownLine(file, line.content),
+  const markers = comments
+    .map((comment) => ({ comment, point: pdfCommentPoint(comment) }))
+    .filter((item) => item.point);
+  const overlay = el("div", { className: "pdf-page-overlay", "aria-hidden": markers.length ? undefined : "true" });
+  for (const { comment, point } of markers) {
+    const marker = el("button", {
+      className: `pdf-comment-marker${comment.status === "resolved" ? " is-resolved" : ""}`,
+      type: "button",
+      style: `left: ${point.x}%; top: ${point.y}%;`,
+      title: comment.thread?.[0]?.body ?? "PDF comment",
+    }, "");
+    marker.addEventListener("click", (event) => {
+      event.stopPropagation();
+      state.activeCommentId = comment.id;
+      scrollToCommentCard(comment.id);
+      renderCommentsPanel();
+    });
+    overlay.append(marker);
+  }
+  const shell = el("section", {
+    className: `pdf-page${comments.length ? " has-comment" : ""}`,
+    id: lineAnchor(file.path, pageNumber),
+    "data-page": String(pageNumber),
+  });
+  shell.append(
+    el("div", { className: "pdf-page-toolbar" },
+      lineCommentButton(file, line),
+      el("span", {}, `Page ${pageNumber}`),
+    ),
+    el("div", { className: "pdf-page-frame" }, canvas, overlay),
   );
   if (comments.length > 0) {
+    const inlineContainer = el("div", { className: "line-comments pdf-comments" });
+    for (const comment of comments) {
+      inlineContainer.append(renderCommentCard(comment));
+    }
+    shell.append(inlineContainer);
+  }
+  return shell;
+}
+
+function pdfCommentPoint(comment) {
+  const match = String(comment.selectedText ?? "").match(/PDF page \d+ @ ([\d.]+)%, ([\d.]+)%/);
+  if (!match) return null;
+  const x = Number(match[1]);
+  const y = Number(match[2]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x, y };
+}
+
+async function loadPdfJsBrowser() {
+  if (pdfJsBrowserModule) return pdfJsBrowserModule;
+  pdfJsBrowserModule = await import("/vendor/pdfjs/pdf.mjs");
+  pdfJsBrowserModule.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.mjs";
+  return pdfJsBrowserModule;
+}
+
+function pdfPageScale(page) {
+  const viewport = page.getViewport({ scale: 1 });
+  const available = Math.max(520, Math.min(980, elements.editor.clientWidth - 96));
+  return Math.max(0.85, Math.min(1.7, available / viewport.width));
+}
+
+function renderPaperLine(file, line, options = {}) {
+  const comments = line.newLine ? commentsForLine(file.path, line.newLine) : [];
+  const row = el("div", {
+    className: `paper-line${options.interactive === false ? " is-static" : ""}${comments.length ? " has-comment" : ""}${line.content.trim() ? "" : " is-blank"}`,
+    id: options.interactive === false ? undefined : line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
+  });
+  row.append(
+    options.interactive === false
+      ? undefined
+      : line.newLine ? lineCommentButton(file, line) : el("div", { className: "line-comment-spacer" }, ""),
+    renderPaperMarkdownLine(file, line.content),
+  );
+  if (options.interactive !== false && comments.length > 0) {
     const inlineContainer = el("div", { className: "line-comments paper-comments" });
     for (const comment of comments) {
       inlineContainer.append(renderCommentCard(comment));
@@ -1323,19 +1565,23 @@ function lineCommentButton(file, line) {
   const button = el("button", {
     className: "line-comment-button",
     type: "button",
-    title: isPaper ? `Discuss this paragraph` : `Add question or task on line ${line.newLine}`,
+    title: isPaper ? `Discuss page ${line.newLine}` : `Add question or task on line ${line.newLine}`,
   }, "+");
   button.addEventListener("click", () => openInlineForm(file, line));
   return button;
 }
 
 function openInlineForm(file, line) {
-  renderDiff();
-  const row = document.querySelector(`#${cssEscape(lineAnchor(file.path, line.newLine))}`);
+  closeInlineForms();
+  let row = document.querySelector(`#${cssEscape(lineAnchor(file.path, line.newLine))}`);
+  if (!row) {
+    renderDiff();
+    row = document.querySelector(`#${cssEscape(lineAnchor(file.path, line.newLine))}`);
+  }
   if (!row) return;
   let container = row.querySelector(".line-comments");
   if (!container) {
-    container = el("div", { className: "line-comments" });
+    container = el("div", { className: file.kind === "paper" ? "line-comments pdf-comments" : "line-comments" });
     row.append(container);
   }
   const form = elements.commentFormTemplate.content.firstElementChild.cloneNode(true);
@@ -1348,12 +1594,18 @@ function openInlineForm(file, line) {
     if (!body) return;
     const payload = await postJson("/api/comments", buildCommentPayload(file, line, body, intent));
     await refresh();
-    document.querySelector(`#${cssEscape(lineAnchor(file.path, line.newLine))}`)?.scrollIntoView({ block: "center" });
+    scrollToLineWhenReady(file.path, line.newLine);
     handleCodexNotification(payload, payload.comment);
   });
-  form.querySelector('[data-action="cancel"]').addEventListener("click", () => renderDiff());
+  form.querySelector('[data-action="cancel"]').addEventListener("click", closeInlineForms);
   container.prepend(form);
   form.querySelector("textarea").focus();
+}
+
+function closeInlineForms() {
+  for (const form of document.querySelectorAll(".inline-form")) {
+    form.remove();
+  }
 }
 
 function setupCommentIntentControls(form) {
@@ -1375,6 +1627,24 @@ function setupCommentIntentControls(form) {
 }
 
 function buildCommentPayload(file, line, body, intent) {
+  if (file.kind === "paper" && line.pdfPage) {
+    const selectedText = line.pdfPoint
+      ? `PDF page ${line.pdfPage} @ ${line.pdfPoint.x.toFixed(1)}%, ${line.pdfPoint.y.toFixed(1)}%`
+      : `PDF page ${line.pdfPage}`;
+    return {
+      filePath: file.path,
+      sessionId: state.sessionParam || null,
+      side: "working",
+      startLine: line.pdfPage,
+      endLine: line.pdfPage,
+      selectedText,
+      contextBefore: [],
+      contextAfter: [],
+      reviewTarget: state.currentReviewTarget ?? { ...state.review },
+      intent,
+      body,
+    };
+  }
   const hunkLines = file.hunks.flatMap((hunk) => hunk.lines);
   const index = hunkLines.indexOf(line);
   return {
@@ -1412,6 +1682,12 @@ function annotateComments(currentComments, allComments) {
 function locateComment(comment) {
   const file = state.diffFiles.find((item) => item.path === comment.filePath);
   if (!file) return null;
+  if (file.kind === "paper" && comment.reviewTarget?.mode === "paper") {
+    const pageNumber = Number(comment.startLine);
+    if (Number.isFinite(pageNumber) && pageNumber >= 1 && pageNumber <= (file.paper?.pageCount ?? 0)) {
+      return { lineNumber: pageNumber };
+    }
+  }
   const lines = file.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.newLine !== null);
   const exact = lines.find((line) =>
     line.newLine === comment.startLine
@@ -1478,6 +1754,15 @@ function renderCommentCard(comment, options = {}) {
 
   if (!options.compact) {
     const actions = el("div", { className: "comment-actions" });
+    if (canRetryCodexNotification(comment)) {
+      const retryCodexButton = el("button", { type: "button", "data-action": "retry-codex" }, "Retry Codex");
+      retryCodexButton.addEventListener("click", async () => {
+        const payload = await postJson(`/api/comments/${encodeURIComponent(comment.id)}/notify`, {});
+        await refresh({ preserveScroll: true });
+        handleCodexNotification(payload, payload.comment);
+      });
+      actions.append(retryCodexButton);
+    }
     if (comment.status !== "resolved") {
       const resolveButton = el("button", { type: "button", "data-action": "resolve" }, "Resolve");
       resolveButton.addEventListener("click", async () => {
@@ -1499,8 +1784,16 @@ function renderCommentCard(comment, options = {}) {
   return card;
 }
 
+function canRetryCodexNotification(comment) {
+  if (!state.currentSession?.codex?.threadId || comment.status === "resolved") return false;
+  const latest = comment.thread.at(-1);
+  if (!latest || latest.author !== "user") return false;
+  const status = latest.codexNotification?.status;
+  return status === "failed" || status === "skipped";
+}
+
 function formatCommentLocation(comment, lineNumber) {
-  if (comment.reviewTarget?.mode === "paper") return `Paper L${lineNumber}`;
+  if (comment.reviewTarget?.mode === "paper") return `Paper P${lineNumber}`;
   return `${comment.filePath}:${lineNumber}`;
 }
 
@@ -1577,6 +1870,13 @@ function renderMessage(message) {
   } else {
     body.textContent = message.body;
   }
+  const content = el("div", { className: "message-content" },
+    el("div", { className: "message-meta" }, `${message.author} · ${formatDate(message.createdAt)}`),
+    body,
+  );
+  if (message.codexNotification) {
+    content.append(renderCodexNotification(message.codexNotification));
+  }
   return el("div", { className: `message ${message.author}` },
     el("img", {
       className: "message-avatar",
@@ -1584,11 +1884,17 @@ function renderMessage(message) {
       alt: "",
       "aria-hidden": "true",
     }),
-    el("div", { className: "message-content" },
-      el("div", { className: "message-meta" }, `${message.author} · ${formatDate(message.createdAt)}`),
-      body,
-    ),
+    content,
   );
+}
+
+function renderCodexNotification(notification) {
+  const detail = notification.status === "sent"
+    ? `Sent to Codex${notification.turnId ? ` · ${shortId(notification.turnId)}` : ""} · waiting for reply`
+    : notification.status === "failed"
+      ? `Codex notify failed${notification.error ? `: ${notification.error}` : ""}`
+      : "Not sent to Codex";
+  return el("div", { className: `codex-delivery ${notification.status}` }, detail);
 }
 
 function renderStructuredText(text) {
@@ -1739,6 +2045,38 @@ function handleCodexNotification(payload, comment) {
   }
   if (!payload.codexNotification?.ok || !comment?.id) return;
   renderCodexThreadBinding("Waiting for reply...");
+  scheduleCodexReplyPoll({ restart: true });
+}
+
+function syncCodexReplyPolling() {
+  if (!state.comments.some((comment) => comment.pendingCodex)) {
+    clearCodexReplyPoll();
+    return;
+  }
+  scheduleCodexReplyPoll();
+}
+
+function scheduleCodexReplyPoll(options = {}) {
+  if (options.restart || !state.codexReplyPollDeadline) {
+    state.codexReplyPollDeadline = Date.now() + CODEX_REPLY_POLL_WINDOW_MS;
+  }
+  if (Date.now() > state.codexReplyPollDeadline || state.codexReplyPollTimer) return;
+  state.codexReplyPollTimer = window.setTimeout(async () => {
+    state.codexReplyPollTimer = null;
+    try {
+      await refresh({ preserveScroll: true });
+    } catch (error) {
+      renderCodexThreadBinding(error.message);
+    }
+  }, CODEX_REPLY_POLL_INTERVAL_MS);
+}
+
+function clearCodexReplyPoll() {
+  state.codexReplyPollDeadline = 0;
+  if (state.codexReplyPollTimer) {
+    window.clearTimeout(state.codexReplyPollTimer);
+    state.codexReplyPollTimer = null;
+  }
 }
 
 function commentsForLine(filePath, lineNumber) {
@@ -1809,9 +2147,23 @@ function updateActiveFileSelection(options = {}) {
 
 function scrollToLine(filePath, lineNumber) {
   scrollToFile(filePath);
-  setTimeout(() => {
-    document.querySelector(`#${cssEscape(lineAnchor(filePath, lineNumber))}`)?.scrollIntoView({ block: "center" });
-  }, 0);
+  scrollToLineWhenReady(filePath, lineNumber);
+}
+
+function scrollToLineWhenReady(filePath, lineNumber, attempts = 24) {
+  const selector = `#${cssEscape(lineAnchor(filePath, lineNumber))}`;
+  const row = document.querySelector(selector);
+  if (row) {
+    row.scrollIntoView({ block: "center" });
+    return;
+  }
+  if (attempts <= 0) return;
+  setTimeout(() => scrollToLineWhenReady(filePath, lineNumber, attempts - 1), 80);
+}
+
+function scrollToCommentCard(commentId) {
+  const card = document.querySelector(`.comment-card[data-comment-id="${cssEscape(commentId)}"]`);
+  card?.scrollIntoView({ block: "center" });
 }
 
 function fileAnchor(filePath) {
@@ -1980,6 +2332,11 @@ function formatDate(value) {
     month: "short",
     day: "numeric",
   }).format(new Date(value));
+}
+
+function shortId(value) {
+  const text = String(value ?? "");
+  return text.length > 12 ? text.slice(0, 12) : text;
 }
 
 async function getJson(url) {

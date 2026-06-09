@@ -25,6 +25,9 @@
           </div>
           <p id="repoFormError" class="repo-form-error" hidden></p>
         </form>
+        <nav class="mode-switch" aria-label="Tool switch">
+          <a id="modeSwitchLink" href="/paper">Open paper reader</a>
+        </nav>
         <section id="repoSummary" class="repo-summary" hidden>
           <div>
             <span class="repo-input-label">Repository</span>
@@ -46,8 +49,12 @@
               <input id="paperFileInput" type="file" accept="application/pdf" />
               <span>Choose PDF</span>
             </label>
+            <label class="paper-import-option">
+              <input id="paperExtractImagesInput" type="checkbox" />
+              <span>Extract images</span>
+            </label>
             <button id="importPaperButton" class="primary" type="submit">Import</button>
-            <p id="paperImportStatus" class="paper-import-status" hidden></p>
+            <p id="paperImportStatus" class="paper-import-status" role="status" aria-live="polite" hidden></p>
           </form>
           <div id="newSessionControls" class="new-session-controls" hidden>
             <label class="control">
@@ -92,7 +99,6 @@
                 <option value="working">Working tree</option>
                 <option value="base">Against base</option>
                 <option value="commit">Commit</option>
-                <option value="paper">Paper</option>
               </select>
             </label>
             <label class="control branch-control" id="baseControl">

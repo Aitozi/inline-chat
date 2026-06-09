@@ -12,9 +12,11 @@ import {
   commentsStoragePath,
   listComments,
   normalizeReviewTarget,
+  recordCodexNotification,
   resolveRepoRoot,
   updateMessage,
 } from "../src/comments.js";
+import { buildCodexCommentPrompt, resolveCodexBin } from "../src/codex-notifier.js";
 import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
 import { getPaperReviewFiles, importPdfPaper, readPaperMarkdown } from "../src/papers.js";
 import { createReviewSession, getReviewSession, listReviewSessions, migrateLegacyCommentsToSessions } from "../src/sessions.js";
@@ -68,9 +70,17 @@ fs.writeFileSync(path.join(otherDir, "other.js"), "const other = 2;\n", "utf8");
 
 const gitWrapperDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-git-"));
 const gitWrapper = path.join(gitWrapperDir, "git");
+const fakeCodexDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-codex-"));
+const fakeCodex = path.join(fakeCodexDir, "codex");
 const appScript = fs.readFileSync(path.resolve("public/app.js"), "utf8");
 assert.match(appScript, /label: "Hide unmodified lines"/);
 assert.doesNotMatch(appScript, /function renderExpandedFold[\s\S]*label: `\$\{count\} unmodified/);
+const helpOutput = execFileSync(process.execPath, [
+  path.resolve("bin/inline-chat.js"),
+  "help",
+], { encoding: "utf8" });
+assert.match(helpOutput, /inline-chat service start/);
+assert.match(helpOutput, /inline-chat service status/);
 fs.writeFileSync(
   gitWrapper,
   `#!/usr/bin/env sh
@@ -85,6 +95,16 @@ exec "${realGit}" "$@"
   "utf8",
 );
 fs.chmodSync(gitWrapper, 0o755);
+fs.writeFileSync(fakeCodex, "#!/usr/bin/env sh\n", "utf8");
+fs.chmodSync(fakeCodex, 0o755);
+assert.equal(resolveCodexBin({
+  env: { PATH: "/usr/bin:/bin" },
+  fallbackBins: [fakeCodex],
+}), fakeCodex);
+assert.equal(resolveCodexBin({
+  env: { PATH: fakeCodexDir },
+  fallbackBins: [],
+}), fakeCodex);
 process.env.PATH = `${gitWrapperDir}${path.delimiter}${originalPath}`;
 
 assert.equal(fs.realpathSync(resolveRepoRoot(dir)), fs.realpathSync(dir));
@@ -199,6 +219,21 @@ let updatedComment = updateMessage(dir, comment.id, { body: "Renamed locally.\nV
 assert.equal(updatedComment.thread.at(-1).body, "Renamed locally.\nValidated with smoke.");
 updatedComment = updateMessage(dir, comment.id, { body: "Renamed locally.\nValidated with smoke again." });
 assert.equal(updatedComment.thread.at(-1).body, "Renamed locally.\nValidated with smoke again.");
+const notificationComment = createComment(dir, {
+  filePath: "sample.js",
+  startLine: 1,
+  body: "Notify Codex for this.",
+});
+recordCodexNotification(dir, notificationComment.id, {
+  ok: false,
+  threadId: "019e-test-thread",
+  error: "codex app-server exited",
+});
+const notificationState = listComments(dir).find((item) => item.id === notificationComment.id);
+assert.equal(notificationState.thread.at(-1).codexNotification.status, "failed");
+assert.equal(notificationState.thread.at(-1).codexNotification.error, "codex app-server exited");
+assert.equal(notificationState.pendingCodex, null);
+changeStatus(dir, notificationComment.id, "resolved");
 const afterReplyWatchOutput = execFileSync(process.execPath, [
   path.resolve("bin/inline-chat.js"),
   "comments",
@@ -213,7 +248,7 @@ assert.deepEqual(JSON.parse(afterReplyWatchOutput), []);
 changeStatus(dir, comment.id, "resolved");
 
 const comments = listComments(dir);
-assert.equal(comments.length, 3);
+assert.equal(comments.length, 4);
 const resolvedComment = comments.find((item) => item.id === comment.id);
 assert.equal(resolvedComment.status, "resolved");
 assert.equal(resolvedComment.thread.length, 2);
@@ -250,6 +285,13 @@ assert.equal(repoResponse.ok, true);
 const repoPayload = await repoResponse.json();
 assert.equal(repoPayload.app, "inline-chat");
 assert.equal(fs.realpathSync(repoPayload.repoRoot), fs.realpathSync(dir));
+const paperEntryResponse = await fetch(`http://127.0.0.1:${address.port}/paper?repo=${encodeURIComponent(dir)}`);
+assert.equal(paperEntryResponse.ok, true);
+assert.match(await paperEntryResponse.text(), /id="paperImportForm"/);
+const pdfJsResponse = await fetch(`http://127.0.0.1:${address.port}/vendor/pdfjs/pdf.mjs`);
+assert.equal(pdfJsResponse.ok, true);
+assert.equal(pdfJsResponse.headers.get("content-type"), "text/javascript; charset=utf-8");
+assert.match(await pdfJsResponse.text(), /GlobalWorkerOptions/);
 const resolveResponse = await fetch(`http://127.0.0.1:${address.port}/api/resolve-repo?repo=${encodeURIComponent(otherDir)}`);
 assert.equal(resolveResponse.ok, true);
 assert.equal(fs.realpathSync((await resolveResponse.json()).repoRoot), fs.realpathSync(otherDir));
@@ -261,6 +303,46 @@ assert.equal(fs.realpathSync(otherRepoPayload.repoRoot), fs.realpathSync(otherDi
 const otherDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(otherDir)}&mode=working`);
 const otherDiffPayload = await otherDiffResponse.json();
 assert.deepEqual(otherDiffPayload.files.map((file) => file.path), ["other.js"]);
+const movingRefsDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-moving-refs-"));
+execFileSync("git", ["init"], { cwd: movingRefsDir, stdio: "ignore" });
+fs.writeFileSync(path.join(movingRefsDir, "moving.txt"), "base\n", "utf8");
+execFileSync("git", ["add", "moving.txt"], { cwd: movingRefsDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "moving base"], { cwd: movingRefsDir, env: gitEnv, stdio: "ignore" });
+const movingBaseBranch = execFileSync("git", ["branch", "--show-current"], {
+  cwd: movingRefsDir,
+  encoding: "utf8",
+}).trim();
+execFileSync("git", ["switch", "-c", "feature"], { cwd: movingRefsDir, stdio: "ignore" });
+fs.writeFileSync(path.join(movingRefsDir, "moving.txt"), "feature\n", "utf8");
+execFileSync("git", ["add", "moving.txt"], { cwd: movingRefsDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "moving feature"], { cwd: movingRefsDir, env: gitEnv, stdio: "ignore" });
+const staleSession = createReviewSession(movingRefsDir, {
+  reviewTarget: normalizeReviewTarget(movingRefsDir, { mode: "base", base: movingBaseBranch }),
+  title: "Moving refs",
+});
+const staleHead = staleSession.reviewTarget.headCommit;
+execFileSync("git", ["update-ref", `refs/heads/${movingBaseBranch}`, "HEAD"], { cwd: movingRefsDir, stdio: "ignore" });
+const updatedBase = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: movingRefsDir,
+  encoding: "utf8",
+}).trim();
+fs.writeFileSync(path.join(movingRefsDir, "moving.txt"), "feature again\n", "utf8");
+execFileSync("git", ["add", "moving.txt"], { cwd: movingRefsDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "moving head"], { cwd: movingRefsDir, env: gitEnv, stdio: "ignore" });
+const updatedHead = execFileSync("git", ["rev-parse", "HEAD"], {
+  cwd: movingRefsDir,
+  encoding: "utf8",
+}).trim();
+const movingSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(staleSession.id)}?repo=${encodeURIComponent(movingRefsDir)}`);
+const movingSessionPayload = await movingSessionResponse.json();
+assert.equal(movingSessionPayload.session.reviewTarget.baseCommit, updatedBase);
+assert.equal(movingSessionPayload.session.reviewTarget.headCommit, updatedHead);
+assert.notEqual(movingSessionPayload.session.reviewTarget.headCommit, staleHead);
+const movingDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(movingRefsDir)}&session=${encodeURIComponent(staleSession.id)}`);
+const movingDiffPayload = await movingDiffResponse.json();
+assert.equal(movingDiffPayload.review.baseCommit, updatedBase);
+assert.equal(movingDiffPayload.commits.current.sha, updatedHead);
+assert.equal(movingDiffPayload.commits.base.sha, updatedBase);
 const rangeDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?mode=range&start=${encodeURIComponent(initialCommit)}&end=HEAD`);
 const rangeDiffPayload = await rangeDiffResponse.json();
 assert.equal(rangeDiffResponse.status, 400);
@@ -270,7 +352,7 @@ const commentsPayload = await commentsResponse.json();
 assert.deepEqual(new Set(commentsPayload.comments.map((item) => item.id)), new Set([comment.id, legacyTargetComment.id]));
 const allCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?mode=base&base=${encodeURIComponent(defaultBranch)}&scope=all`);
 const allCommentsPayload = await allCommentsResponse.json();
-assert.deepEqual(new Set(allCommentsPayload.comments.map((item) => item.id)), new Set([comment.id, otherTargetComment.id, legacyTargetComment.id]));
+assert.deepEqual(new Set(allCommentsPayload.comments.map((item) => item.id)), new Set([comment.id, otherTargetComment.id, legacyTargetComment.id, notificationComment.id]));
 const apiDeleteComment = createComment(dir, {
   filePath: "sample.js",
   startLine: 1,
@@ -307,6 +389,20 @@ const secondSessionComment = createComment(dir, {
 });
 assert.deepEqual(listComments(dir, { sessionId: firstSession.id }).map((item) => item.id), [firstSessionComment.id]);
 assert.deepEqual(listComments(dir, { sessionId: secondSession.id }).map((item) => item.id), [secondSessionComment.id]);
+execFileSync(process.execPath, [
+  path.resolve("bin/inline-chat.js"),
+  "comments",
+  "reply",
+  firstSessionComment.id,
+  "--repo",
+  dir,
+  "--body",
+  "First line\\n\\nSecond line",
+], { encoding: "utf8" });
+assert.equal(
+  listComments(dir, { sessionId: firstSession.id })[0].thread.at(-1).body,
+  "First line\n\nSecond line",
+);
 const sessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`);
 const sessionsPayload = await sessionsResponse.json();
 assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).comments.open, 1);
@@ -329,6 +425,41 @@ const bindCodexResponse = await fetch(`http://127.0.0.1:${address.port}/api/sess
 const bindCodexPayload = await bindCodexResponse.json();
 assert.equal(bindCodexResponse.ok, true);
 assert.equal(bindCodexPayload.session.codex.threadId, "019e-test-thread");
+const refreshNotifyCommentResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({
+    filePath: "sample.js",
+    startLine: 1,
+    sessionId: firstSession.id,
+    reviewTarget: firstSession.reviewTarget,
+    body: "Refresh should notify Codex.",
+    notifyCodex: false,
+  }),
+  headers: { "content-type": "application/json" },
+});
+const refreshNotifyCommentPayload = await refreshNotifyCommentResponse.json();
+assert.equal(refreshNotifyCommentResponse.ok, true);
+assert.equal(codexNotifications.length, 0);
+const refreshNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/notify-pending?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({ sessionId: firstSession.id }),
+  headers: { "content-type": "application/json" },
+});
+const refreshNotifyPayload = await refreshNotifyResponse.json();
+assert.equal(refreshNotifyResponse.ok, true);
+assert.deepEqual(refreshNotifyPayload.notified.map((item) => item.commentId), [refreshNotifyCommentPayload.comment.id]);
+assert.equal(codexNotifications.length, 1);
+assert.equal(codexNotifications[0].comment.id, refreshNotifyCommentPayload.comment.id);
+const immediateRefreshNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/notify-pending?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({ sessionId: firstSession.id }),
+  headers: { "content-type": "application/json" },
+});
+const immediateRefreshNotifyPayload = await immediateRefreshNotifyResponse.json();
+assert.equal(immediateRefreshNotifyResponse.ok, true);
+assert.deepEqual(immediateRefreshNotifyPayload.notified, []);
+assert.equal(codexNotifications.length, 1);
+codexNotifications.length = 0;
 const createNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
   body: JSON.stringify({
@@ -348,6 +479,16 @@ assert.equal(codexNotifications.length, 1);
 assert.equal(codexNotifications[0].threadId, "019e-test-thread");
 assert.equal(codexNotifications[0].session.id, firstSession.id);
 assert.equal(codexNotifications[0].comment.id, createNotifyPayload.comment.id);
+assert.equal(codexNotifications[0].replyBaseUrl, `http://127.0.0.1:${address.port}`);
+assert.match(buildCodexCommentPrompt(codexNotifications[0]), /HTTP API/);
+assert.match(buildCodexCommentPrompt(codexNotifications[0]), /inline-chat CLI or node is unavailable/);
+assert.match(
+  buildCodexCommentPrompt(codexNotifications[0]),
+  new RegExp(`/api/comments/${createNotifyPayload.comment.id}/reply\\?repo=`),
+);
+const notifiedComment = listComments(dir, { sessionId: firstSession.id }).find((item) => item.id === createNotifyPayload.comment.id);
+assert.equal(notifiedComment.thread.at(-1).codexNotification.status, "sent");
+assert.equal(notifiedComment.pendingCodex.turnId, "turn-test");
 const replyNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/${encodeURIComponent(firstSessionComment.id)}/reply?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
   body: JSON.stringify({ body: "Please ask Codex to handle this.", author: "user", notifyCodex: true }),
@@ -360,6 +501,15 @@ assert.equal(codexNotifications.length, 2);
 assert.equal(codexNotifications[1].threadId, "019e-test-thread");
 assert.equal(codexNotifications[1].session.id, firstSession.id);
 assert.equal(codexNotifications[1].comment.id, firstSessionComment.id);
+const retryNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/${encodeURIComponent(firstSessionComment.id)}/notify?repo=${encodeURIComponent(dir)}`, {
+  method: "POST",
+  body: JSON.stringify({}),
+  headers: { "content-type": "application/json" },
+});
+const retryNotifyPayload = await retryNotifyResponse.json();
+assert.equal(retryNotifyResponse.ok, true);
+assert.equal(retryNotifyPayload.codexNotification.ok, true);
+assert.equal(codexNotifications.length, 3);
 const deleteSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(secondSession.id)}?repo=${encodeURIComponent(dir)}`, {
   method: "DELETE",
 });
@@ -381,7 +531,11 @@ assert.equal(listReviewSessions(dir).some((session) => session.legacy), true);
 const legacySessions = listReviewSessions(dir).filter((session) => session.legacy);
 assert.equal(new Set(legacySessions.map((session) => session.reviewTarget.reviewKey)).size, legacySessions.length);
 assert.equal(legacySessions.some((session) => session.title.includes("(base ")), true);
-assert.deepEqual(listComments(dir, { sessionId: firstSession.id }).map((item) => item.id), [firstSessionComment.id, createNotifyPayload.comment.id]);
+assert.deepEqual(listComments(dir, { sessionId: firstSession.id }).map((item) => item.id), [
+  firstSessionComment.id,
+  refreshNotifyCommentPayload.comment.id,
+  createNotifyPayload.comment.id,
+]);
 const migratedSessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`);
 const migratedSessionsPayload = await migratedSessionsResponse.json();
 assert.equal(migratedSessionsPayload.sessions.some((session) => session.legacy), true);
@@ -433,6 +587,14 @@ const paperImportPayload = await paperImportResponse.json();
 assert.equal(paperImportResponse.ok, true);
 assert.equal(paperImportPayload.session.reviewTarget.mode, "paper");
 assert.equal(paperImportPayload.paper.markdown.includes("Inline Talk PDF Import"), true);
+const imagePaper = await importPdfPaper(dir, {
+  fileName: "image.pdf",
+  dataBase64: createImagePdf().toString("base64"),
+});
+const imageMarkdown = readPaperMarkdown(dir, imagePaper.id);
+assert.equal(imagePaper.imageCount, 1);
+assert.equal(imageMarkdown.includes("![Page 1 image 1](assets/page-1-image-1.png)"), true);
+assert.equal(fs.existsSync(path.join(dir, ".git", "inline-chat", "papers", imagePaper.id, "assets", "page-1-image-1.png")), true);
 const paperDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(dir)}&session=${encodeURIComponent(paperImportPayload.session.id)}`);
 const paperDiffPayload = await paperDiffResponse.json();
 assert.equal(paperDiffResponse.ok, true);
@@ -457,3 +619,41 @@ assert.equal(paperCommentPayload.comment.reviewTarget.mode, "paper");
 await new Promise((resolve) => server.close(resolve));
 
 console.log("smoke ok");
+
+function createImagePdf() {
+  const content = Buffer.concat([
+    Buffer.from("q 16 0 0 16 72 650 cm\nBI /W 1 /H 1 /CS /RGB /BPC 8 ID\n", "binary"),
+    Buffer.from([255, 0, 0]),
+    Buffer.from("\nEI\nQ\nBT /F1 18 Tf 72 720 Td (Image PDF) Tj ET\n", "binary"),
+  ]);
+  const objects = [
+    Buffer.from("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n", "binary"),
+    Buffer.from("2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n", "binary"),
+    Buffer.from("3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n", "binary"),
+    Buffer.from("4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n", "binary"),
+    Buffer.concat([
+      Buffer.from(`5 0 obj << /Length ${content.length} >> stream\n`, "binary"),
+      content,
+      Buffer.from("endstream endobj\n", "binary"),
+    ]),
+  ];
+  let offset = Buffer.byteLength("%PDF-1.4\n", "binary");
+  const offsets = [];
+  for (const object of objects) {
+    offsets.push(offset);
+    offset += object.length;
+  }
+  const xrefOffset = offset;
+  const xref = [
+    "xref",
+    "0 6",
+    "0000000000 65535 f ",
+    ...offsets.map((item) => `${String(item).padStart(10, "0")} 00000 n `),
+  ].join("\n") + "\n";
+  const trailer = `trailer << /Root 1 0 R /Size 6 >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.concat([
+    Buffer.from("%PDF-1.4\n", "binary"),
+    ...objects,
+    Buffer.from(xref + trailer, "binary"),
+  ]);
+}

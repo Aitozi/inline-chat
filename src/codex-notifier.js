@@ -1,6 +1,13 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const CODEX_FALLBACK_BINS = [
+  "/Applications/Codex.app/Contents/Resources/codex",
+  "/opt/homebrew/bin/codex",
+  "/usr/local/bin/codex",
+];
 
 export function normalizeCodexThreadId(value) {
   const threadId = typeof value === "string" ? value.trim() : "";
@@ -13,9 +20,10 @@ export function normalizeCodexThreadId(value) {
   return threadId;
 }
 
-export function buildCodexCommentPrompt({ repoRoot, session, comment }) {
+export function buildCodexCommentPrompt({ repoRoot, session, comment, replyBaseUrl }) {
   const latest = comment.thread.at(-1);
   const reviewTarget = session?.reviewTarget ?? comment.reviewTarget;
+  const replyApiUrl = buildReplyApiUrl({ replyBaseUrl, repoRoot, commentId: comment.id });
   const locationLabel = reviewTarget?.mode === "paper"
     ? `Paper: ${reviewTarget.title || reviewTarget.paperId || ""}, anchor ${comment.filePath}:${comment.currentStartLine ?? comment.startLine}`
     : `File: ${comment.filePath}:${comment.currentStartLine ?? comment.startLine}`;
@@ -33,20 +41,55 @@ export function buildCodexCommentPrompt({ repoRoot, session, comment }) {
     "Latest user reply:",
     latest?.body ?? "",
     "",
-    "Please inspect this inline-chat comment and reply through the inline-chat CLI.",
+    "Please inspect this inline-chat comment and reply back to inline-chat.",
+    replyApiUrl ? [
+      "Prefer this HTTP API so the reply works even when the inline-chat CLI or node is unavailable:",
+      `POST ${replyApiUrl}`,
+      'JSON body: {"author":"codex","notifyCodex":false,"body":"<reply body>"}',
+    ].join("\n") : "Use the inline-chat CLI if it is available.",
     reviewTarget?.mode === "paper"
       ? "Use the imported paper markdown and nearby context. Discuss the paper; do not modify repository code unless explicitly asked."
       : "Use the existing repository and session context. Modify code when the comment requests an action.",
   ].join("\n");
 }
 
+function buildReplyApiUrl({ replyBaseUrl, repoRoot, commentId }) {
+  if (!replyBaseUrl || !commentId) return "";
+  const url = new URL(`/api/comments/${encodeURIComponent(commentId)}/reply`, replyBaseUrl);
+  url.searchParams.set("repo", repoRoot);
+  return url.toString();
+}
+
 export function createCodexNotifier(options = {}) {
   return new CodexAppServerNotifier(options);
 }
 
+export function resolveCodexBin({ env = process.env, fallbackBins = CODEX_FALLBACK_BINS } = {}) {
+  if (env.INLINE_CHAT_CODEX_BIN) return env.INLINE_CHAT_CODEX_BIN;
+  if (env.CODEX_BIN) return env.CODEX_BIN;
+
+  for (const dir of String(env.PATH || "").split(path.delimiter)) {
+    const candidate = path.join(dir || ".", "codex");
+    if (isExecutable(candidate)) return candidate;
+  }
+  for (const candidate of fallbackBins) {
+    if (isExecutable(candidate)) return candidate;
+  }
+  return "codex";
+}
+
+function isExecutable(file) {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 class CodexAppServerNotifier {
   constructor({
-    codexBin = process.env.INLINE_CHAT_CODEX_BIN || "codex",
+    codexBin = resolveCodexBin(),
     requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     spawnImpl = spawn,
     log = console.warn,
@@ -63,8 +106,8 @@ class CodexAppServerNotifier {
     this.queue = Promise.resolve();
   }
 
-  notifyCommentReply({ threadId, repoRoot, session, comment }) {
-    const prompt = buildCodexCommentPrompt({ repoRoot, session, comment });
+  notifyCommentReply({ threadId, repoRoot, session, comment, replyBaseUrl }) {
+    const prompt = buildCodexCommentPrompt({ repoRoot, session, comment, replyBaseUrl });
     return this.enqueue(async () => {
       await this.ensureInitialized();
       await this.request("thread/resume", { threadId });

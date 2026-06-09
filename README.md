@@ -7,8 +7,6 @@ Local pre-commit code review surface for Codex workflows.
 - Local Web UI for browsing repo files and adding inline comments.
 - GitHub-style file tree and code review surface.
 - Lightweight syntax highlighting for common source files.
-- PDF import for paper-reading sessions, with automatic Markdown extraction and
-  best-effort embedded-image references.
 - Review modes for the working tree, changes against a base branch, or one commit.
 - Git-local comment storage under `.git/inline-chat/sessions/<session-id>/comments.jsonl`.
 - Review sessions at `.git/inline-chat/sessions.jsonl` so repeated reviews in
@@ -22,12 +20,28 @@ Local pre-commit code review surface for Codex workflows.
 ## Run
 
 ```bash
-npm start
+npm run service:start -- --repo /path/to/repo --port 48000
 ```
 
-Then open `http://localhost:48000/`, enter a local git repository directory,
-and open the generated review page. One inline-chat service can review multiple
-repositories by opening different URLs with `?repo=<repo-root>`.
+This starts one background Node service for the shared local service, writes a
+pid file under `/tmp/inline-chat-<port>.pid`, and prints the repo-specific review
+URL. One inline-chat service can review multiple repositories by opening
+different URLs with `?repo=<repo-root>`.
+
+Useful service commands:
+
+```bash
+npm run service:status -- --port 48000
+npm run service:restart -- --repo /path/to/repo --port 48000
+npm run service:stop -- --port 48000
+```
+
+Use `npm start` when you want to run the service in the foreground for
+debugging.
+
+For paper reading, open `http://localhost:48000/paper?repo=<repo-root>`. The
+paper reader has a separate entry point from the code review UI while reusing
+the same local service, session store, comment threads, and Codex binding.
 
 If `serve` finds an existing inline-chat service on the requested port, it
 prints the repo-specific review URL for that shared service instead of starting
@@ -36,6 +50,10 @@ a second process.
 ## CLI
 
 ```bash
+node ./bin/inline-chat.js service start --repo /path/to/repo --port 48000
+node ./bin/inline-chat.js service status --port 48000
+node ./bin/inline-chat.js service restart --repo /path/to/repo --port 48000
+node ./bin/inline-chat.js service stop --port 48000
 node ./bin/inline-chat.js comments list --open --json --session <session-id>
 node ./bin/inline-chat.js comments watch --json --session <session-id> --repo /path/to/repo
 node ./bin/inline-chat.js comments migrate --repo /path/to/repo
@@ -103,10 +121,15 @@ by the active agent workflow, not by the storage path alone.
 
 ## Paper reading
 
-Open a repository, use `Import PDF` in the session picker, and inline-chat will
-store the PDF under `.git/inline-chat/papers/<paper-id>/`, extract Markdown, and
-create a `Paper` session. The paper reader reuses the normal comment thread,
-status filter, session isolation, and Codex thread binding.
+Open `/paper?repo=<repo-root>`, use `Import PDF`, and inline-paper will store the
+PDF under `.git/inline-chat/papers/<paper-id>/`, extract Markdown, and create a
+`Paper` session. The paper reader is a separate UI entry from inline-chat code
+review, but reuses the normal comment thread, status filter, session isolation,
+and Codex thread binding.
+
+PDF import defaults to text-first Markdown extraction for responsiveness. Enable
+`Extract images` when image assets should also be written and referenced from
+the generated Markdown.
 
 Imported papers keep:
 
