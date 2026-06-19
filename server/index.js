@@ -75,6 +75,7 @@ export async function startServer({ repoRoot, port, codexNotifier = defaultCodex
     const actualPort = typeof address === "object" ? address.port : port;
     replyBaseUrl = `http://127.0.0.1:${actualPort}`;
   }
+  server.on("close", () => codexNotifier.shutdown?.());
   return server;
 }
 
@@ -428,20 +429,36 @@ async function notifyCodexForReply({ repoRoot, comment, notify, codexNotifier, r
   }
   const session = getReviewSession(repoRoot, comment.sessionId);
   const threadId = normalizeCodexThreadId(session.codex?.threadId);
-  if (!threadId) return { ok: false, skipped: true };
+  let persistedThreadId = threadId;
+  const persistThreadId = async (nextThreadId) => {
+    const returnedThreadId = normalizeCodexThreadId(nextThreadId);
+    if (!returnedThreadId || returnedThreadId === persistedThreadId) return;
+    updateReviewSession(repoRoot, session.id, {
+      codex: {
+        ...(session.codex ?? {}),
+        threadId: returnedThreadId,
+        source: threadId ? session.codex?.source ?? "existing" : "auto",
+        attachedAt: new Date().toISOString(),
+      },
+    });
+    persistedThreadId = returnedThreadId;
+  };
   try {
-    return await codexNotifier.notifyCommentReply({
+    const result = await codexNotifier.notifyCommentReply({
       threadId,
       repoRoot,
       session,
       comment,
       replyBaseUrl,
+      onThreadStarted: persistThreadId,
     });
+    await persistThreadId(result.threadId);
+    return result;
   } catch (error) {
-    console.warn(`[inline-chat] Failed to notify Codex thread ${threadId}: ${error.message}`);
+    console.warn(`[inline-chat] Failed to notify Codex${threadId ? ` thread ${threadId}` : ""}: ${error.message}`);
     return {
       ok: false,
-      threadId,
+      threadId: threadId || null,
       error: error.message,
     };
   }
@@ -500,6 +517,7 @@ function enrichSession(repoRoot, session) {
   return {
     ...session,
     reviewTarget,
+    reviewSummaryTitle: summarizeReviewTargetTitle(repoRoot, reviewTarget),
     baseCommitSummary,
     comments: {
       total: comments.length,
@@ -507,6 +525,60 @@ function enrichSession(repoRoot, session) {
       resolved: comments.filter((comment) => comment.status === "resolved").length,
     },
   };
+}
+
+function summarizeReviewTargetTitle(repoRoot, reviewTarget) {
+  if (reviewTarget.mode === "paper") return reviewTarget.title || "Paper reading";
+  try {
+    const diff = getReviewDiff(repoRoot, reviewTarget);
+    return summarizeDiffTitle(diff);
+  } catch {
+    return fallbackReviewTargetTitle(reviewTarget);
+  }
+}
+
+function summarizeDiffTitle(files) {
+  if (!files.length) return "No diff changes";
+  const totals = files.reduce((total, file) => ({
+    additions: total.additions + (file.additions ?? 0),
+    deletions: total.deletions + (file.deletions ?? 0),
+  }), { additions: 0, deletions: 0 });
+  const stats = `(+${totals.additions}/-${totals.deletions})`;
+  if (files.length === 1) return `Update ${files[0].path} ${stats}`;
+
+  const directory = commonDirectory(files.map((file) => file.path));
+  const scope = directory ? ` under ${directory}` : "";
+  const sample = files.slice(0, 3).map((file) => basenameForTitle(file.path)).join(", ");
+  const suffix = files.length > 3 ? ", ..." : "";
+  return `Update ${files.length} files${scope} ${stats}: ${sample}${suffix}`;
+}
+
+function commonDirectory(paths) {
+  const directories = paths
+    .map((item) => item.split("/").slice(0, -1))
+    .filter((parts) => parts.length > 0);
+  if (!directories.length) return "";
+  const [first, ...rest] = directories;
+  const common = [];
+  for (const [index, part] of first.entries()) {
+    if (!rest.every((directory) => directory[index] === part)) break;
+    common.push(part);
+  }
+  return common.join("/");
+}
+
+function basenameForTitle(filePath) {
+  return filePath.split("/").at(-1) || filePath;
+}
+
+function shortSha(value) {
+  return value ? String(value).slice(0, 8) : "unknown";
+}
+
+function fallbackReviewTargetTitle(reviewTarget) {
+  if (reviewTarget.mode === "base") return `Changes against ${reviewTarget.base || "base"}`;
+  if (reviewTarget.mode === "commit") return `Commit ${shortSha(reviewTarget.commitSha || reviewTarget.commit)}`;
+  return `Working tree changes`;
 }
 
 function summarizeReviewCommits(repoRoot, reviewTarget) {

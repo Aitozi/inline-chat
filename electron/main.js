@@ -91,6 +91,11 @@ function sendOpenRepositoryRequest() {
   mainWindow.webContents.send("inline-chat:open-repository");
 }
 
+function sendFindCodeRequest() {
+  if (!mainWindow) return;
+  mainWindow.webContents.send("inline-chat:find-code");
+}
+
 function loadTool(pathname) {
   if (!mainWindow) return;
   const currentUrl = new URL(mainWindow.webContents.getURL());
@@ -150,6 +155,12 @@ function buildMenu() {
         { role: "paste" },
         { role: "pasteAndMatchStyle" },
         { role: "delete" },
+        { type: "separator" },
+        {
+          label: "Find in Code",
+          accelerator: "CmdOrCtrl+F",
+          click: sendFindCodeRequest,
+        },
         { type: "separator" },
         { role: "selectAll" },
       ],

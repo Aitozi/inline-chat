@@ -106,22 +106,56 @@ class CodexAppServerNotifier {
     this.queue = Promise.resolve();
   }
 
-  notifyCommentReply({ threadId, repoRoot, session, comment, replyBaseUrl }) {
+  notifyCommentReply({ threadId, repoRoot, session, comment, replyBaseUrl, onThreadStarted }) {
     const prompt = buildCodexCommentPrompt({ repoRoot, session, comment, replyBaseUrl });
     return this.enqueue(async () => {
       await this.ensureInitialized();
-      await this.request("thread/resume", { threadId });
+      const activeThreadId = await this.resolveThreadId({ threadId, repoRoot, onThreadStarted });
       const result = await this.request("turn/start", {
-        threadId,
+        threadId: activeThreadId,
         cwd: repoRoot,
         input: [{ type: "text", text: prompt }],
       });
       return {
         ok: true,
-        threadId,
+        threadId: activeThreadId,
         turnId: result?.turn?.id ?? result?.turnId ?? null,
       };
     });
+  }
+
+  async resolveThreadId({ threadId, repoRoot, onThreadStarted }) {
+    if (threadId) {
+      try {
+        await this.request("thread/resume", { threadId });
+        return threadId;
+      } catch (error) {
+        this.log(`[inline-chat] Codex thread ${threadId} could not be resumed; starting a new thread: ${error.message}`);
+      }
+    }
+    const freshThreadId = await this.startThread({ repoRoot });
+    await onThreadStarted?.(freshThreadId);
+    return freshThreadId;
+  }
+
+  async startThread({ repoRoot }) {
+    const result = await this.request("thread/start", {
+      cwd: repoRoot,
+      serviceName: "inline-chat",
+      sessionStartSource: "startup",
+    });
+    const threadId = result?.thread?.id ?? result?.threadId ?? "";
+    if (!threadId) throw new Error("Codex thread/start did not return a thread id.");
+    return threadId;
+  }
+
+  shutdown() {
+    if (!this.proc) return;
+    const proc = this.proc;
+    this.proc = null;
+    this.initialized = null;
+    this.rejectAll(new Error("Codex app-server stopped."));
+    proc.kill();
   }
 
   enqueue(task) {

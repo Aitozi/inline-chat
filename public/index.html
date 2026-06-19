@@ -114,14 +114,6 @@
             <button id="refreshButton" type="button">Refresh</button>
             <button id="sessionsButton" type="button">Sessions</button>
           </div>
-          <form id="codexThreadForm" class="toolbar-group codex-thread-form" hidden>
-            <label class="control codex-thread-control">
-              <span>Codex Thread</span>
-              <input id="codexThreadInput" type="text" placeholder="thread id" autocomplete="off" spellcheck="false" />
-            </label>
-            <button id="bindCodexThreadButton" type="submit">Bind</button>
-            <span id="codexThreadStatus" class="codex-thread-status"></span>
-          </form>
         </div>
         <p id="repoMeta">Loading repository...</p>
       </header>
@@ -143,6 +135,17 @@
           <div class="panel-header editor-header">
             <span id="activeFile">Select a file</span>
             <span id="lineCount"></span>
+            <button id="findCodeButton" class="find-code-button" type="button" title="Find in code">Find</button>
+          </div>
+          <div id="codeFindBar" class="code-find-bar" hidden>
+            <label class="code-find-control">
+              <span>Find</span>
+              <input id="codeFindInput" type="search" autocomplete="off" spellcheck="false" />
+            </label>
+            <span id="codeFindCount" class="code-find-count">0/0</span>
+            <button id="codeFindPrevButton" type="button" title="Previous match">Prev</button>
+            <button id="codeFindNextButton" type="button" title="Next match">Next</button>
+            <button id="codeFindCloseButton" type="button" title="Close find">Close</button>
           </div>
           <div id="editor" class="editor empty-state">
             Pick a file from the left to start reviewing.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +17,7 @@ import {
   resolveRepoRoot,
   updateMessage,
 } from "../src/comments.js";
-import { buildCodexCommentPrompt, resolveCodexBin } from "../src/codex-notifier.js";
+import { buildCodexCommentPrompt, createCodexNotifier, resolveCodexBin } from "../src/codex-notifier.js";
 import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
 import { getPaperReviewFiles, importPdfPaper, readPaperMarkdown } from "../src/papers.js";
 import { createReviewSession, getReviewSession, listReviewSessions, migrateLegacyCommentsToSessions } from "../src/sessions.js";
@@ -32,6 +33,13 @@ const gitEnv = {
   GIT_COMMITTER_NAME: "inline-chat",
   GIT_COMMITTER_EMAIL: "inline-chat@example.com",
 };
+
+function queueCodexResponse(proc, response) {
+  setImmediate(() => {
+    proc.stdout.emit("data", `${JSON.stringify(response)}\n`);
+  });
+}
+
 execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
 fs.writeFileSync(path.join(dir, "sample.js"), "const value = 1;\nconsole.log(value);\n", "utf8");
 execFileSync("git", ["add", "sample.js"], { cwd: dir, stdio: "ignore" });
@@ -73,10 +81,19 @@ const gitWrapper = path.join(gitWrapperDir, "git");
 const fakeCodexDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-codex-"));
 const fakeCodex = path.join(fakeCodexDir, "codex");
 const appScript = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+const appHtml = fs.readFileSync(path.resolve("public/index.html"), "utf8");
 assert.equal(fs.existsSync(path.resolve("public/rust-file-icon.png")), true);
 assert.match(appScript, /rust-file-icon\.png/);
 assert.match(appScript, /label: "Hide unmodified lines"/);
 assert.doesNotMatch(appScript, /function renderExpandedFold[\s\S]*label: `\$\{count\} unmodified/);
+assert.match(appScript, /hasLaterCodexReply/);
+assert.doesNotMatch(appScript, /shortId\(notification\.turnId\)/);
+assert.doesNotMatch(appHtml, /codexThreadForm|Codex Thread|Bind/);
+assert.match(appScript, /handleCodeFindShortcut/);
+assert.match(appScript, /renderCodeSearchMarks/);
+assert.match(appScript, /findCodeButton/);
+const preloadScript = fs.readFileSync(path.resolve("electron/preload.cjs"), "utf8");
+assert.match(preloadScript, /onFindCode/);
 const helpOutput = execFileSync(process.execPath, [
   path.resolve("bin/inline-chat.js"),
   "help",
@@ -107,6 +124,62 @@ assert.equal(resolveCodexBin({
   env: { PATH: fakeCodexDir },
   fallbackBins: [],
 }), fakeCodex);
+
+const codexRpcCalls = [];
+const resumedFallbackThreads = [];
+const fallbackNotifier = createCodexNotifier({
+  codexBin: fakeCodex,
+  requestTimeoutMs: 1000,
+  spawnImpl: () => {
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdin = {
+      writable: true,
+      write(chunk) {
+        for (const line of chunk.toString("utf8").split("\n").filter(Boolean)) {
+          const message = JSON.parse(line);
+          if (!message.id) continue;
+          codexRpcCalls.push(message);
+          if (message.method === "thread/resume" && message.params.threadId === "dead-thread") {
+            queueCodexResponse(proc, { id: message.id, error: { message: "Thread not found" } });
+          } else if (message.method === "thread/start") {
+            queueCodexResponse(proc, { id: message.id, result: { thread: { id: "fresh-thread" } } });
+          } else if (message.method === "turn/start") {
+            queueCodexResponse(proc, { id: message.id, result: { turn: { id: "fresh-turn" } } });
+          } else {
+            queueCodexResponse(proc, { id: message.id, result: {} });
+          }
+        }
+      },
+    };
+    proc.kill = () => proc.emit("close", null, "SIGTERM");
+    return proc;
+  },
+  log: () => {},
+});
+const fallbackNotification = await fallbackNotifier.notifyCommentReply({
+  threadId: "dead-thread",
+  repoRoot: dir,
+  session: { id: "fallback-session", reviewTarget: { mode: "working" } },
+  comment: {
+    id: "fallback-comment",
+    sessionId: "fallback-session",
+    intent: "question",
+    filePath: "sample.js",
+    startLine: 1,
+    thread: [{ author: "user", body: "retry this" }],
+  },
+  onThreadStarted: (threadId) => resumedFallbackThreads.push(threadId),
+});
+assert.equal(fallbackNotification.threadId, "fresh-thread");
+assert.equal(fallbackNotification.turnId, "fresh-turn");
+assert.deepEqual(
+  codexRpcCalls.map((call) => call.method),
+  ["initialize", "thread/resume", "thread/start", "turn/start"],
+);
+assert.deepEqual(resumedFallbackThreads, ["fresh-thread"]);
+fallbackNotifier.shutdown();
 process.env.PATH = `${gitWrapperDir}${path.delimiter}${originalPath}`;
 
 assert.equal(fs.realpathSync(resolveRepoRoot(dir)), fs.realpathSync(dir));
@@ -276,7 +349,7 @@ const server = await startServer({
   codexNotifier: {
     async notifyCommentReply(payload) {
       codexNotifications.push(payload);
-      return { ok: true, threadId: payload.threadId, turnId: "turn-test" };
+      return { ok: true, threadId: payload.threadId || "019e-auto-thread", turnId: "turn-test" };
     },
   },
 });
@@ -409,6 +482,15 @@ const sessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessi
 const sessionsPayload = await sessionsResponse.json();
 assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).comments.open, 1);
 assert.equal(sessionsPayload.sessions.find((session) => session.id === firstSession.id).baseCommitSummary.subject, "Update sample");
+const promptTitleSession = createReviewSession(advancedBaseDir, {
+  reviewTarget: normalizeReviewTarget(advancedBaseDir, { mode: "base", base: advancedBaseBranch }),
+  title: "Repo: /tmp/repo Review session: prompt blob Review target: {\"mode\":\"base\"} Comment id: abc Selected text: very long raw Codex prompt",
+});
+const promptTitleSessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(advancedBaseDir)}`);
+const promptTitleSessionsPayload = await promptTitleSessionsResponse.json();
+const promptTitleSessionPayload = promptTitleSessionsPayload.sessions.find((session) => session.id === promptTitleSession.id);
+assert.match(promptTitleSessionPayload.reviewSummaryTitle, /^Update feature\.txt/);
+assert.doesNotMatch(promptTitleSessionPayload.reviewSummaryTitle, /Review session|Comment id|Selected text/);
 const apiSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
   body: JSON.stringify({ reviewTarget: { mode: "working" }, title: "API working review" }),
@@ -419,14 +501,6 @@ assert.equal(apiSessionPayload.session.title, "API working review");
 const sessionCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}&session=${encodeURIComponent(firstSession.id)}&mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const sessionCommentsPayload = await sessionCommentsResponse.json();
 assert.deepEqual(sessionCommentsPayload.comments.map((item) => item.id), [firstSessionComment.id]);
-const bindCodexResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(firstSession.id)}/codex?repo=${encodeURIComponent(dir)}`, {
-  method: "POST",
-  body: JSON.stringify({ threadId: "019e-test-thread", source: "smoke" }),
-  headers: { "content-type": "application/json" },
-});
-const bindCodexPayload = await bindCodexResponse.json();
-assert.equal(bindCodexResponse.ok, true);
-assert.equal(bindCodexPayload.session.codex.threadId, "019e-test-thread");
 const refreshNotifyCommentResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
   body: JSON.stringify({
@@ -452,6 +526,8 @@ assert.equal(refreshNotifyResponse.ok, true);
 assert.deepEqual(refreshNotifyPayload.notified.map((item) => item.commentId), [refreshNotifyCommentPayload.comment.id]);
 assert.equal(codexNotifications.length, 1);
 assert.equal(codexNotifications[0].comment.id, refreshNotifyCommentPayload.comment.id);
+assert.equal(codexNotifications[0].threadId, "");
+assert.equal(getReviewSession(dir, firstSession.id).codex.threadId, "019e-auto-thread");
 const immediateRefreshNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/notify-pending?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
   body: JSON.stringify({ sessionId: firstSession.id }),
@@ -478,7 +554,7 @@ const createNotifyPayload = await createNotifyResponse.json();
 assert.equal(createNotifyResponse.ok, true);
 assert.equal(createNotifyPayload.codexNotification.ok, true);
 assert.equal(codexNotifications.length, 1);
-assert.equal(codexNotifications[0].threadId, "019e-test-thread");
+assert.equal(codexNotifications[0].threadId, "019e-auto-thread");
 assert.equal(codexNotifications[0].session.id, firstSession.id);
 assert.equal(codexNotifications[0].comment.id, createNotifyPayload.comment.id);
 assert.equal(codexNotifications[0].replyBaseUrl, `http://127.0.0.1:${address.port}`);
@@ -500,7 +576,7 @@ const replyNotifyPayload = await replyNotifyResponse.json();
 assert.equal(replyNotifyResponse.ok, true);
 assert.equal(replyNotifyPayload.codexNotification.ok, true);
 assert.equal(codexNotifications.length, 2);
-assert.equal(codexNotifications[1].threadId, "019e-test-thread");
+assert.equal(codexNotifications[1].threadId, "019e-auto-thread");
 assert.equal(codexNotifications[1].session.id, firstSession.id);
 assert.equal(codexNotifications[1].comment.id, firstSessionComment.id);
 const retryNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/${encodeURIComponent(firstSessionComment.id)}/notify?repo=${encodeURIComponent(dir)}`, {

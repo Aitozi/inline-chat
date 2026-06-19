@@ -6,7 +6,6 @@ const appMode = pageParams.get("tool") === "paper" || pathname === "/paper" || p
 const appName = appMode === "paper" ? "inline-paper" : "inline-chat";
 const repoParam = pageParams.get("repo") ?? "";
 const sessionParam = pageParams.get("session") ?? "";
-const codexThreadParam = pageParams.get("codexThread") ?? pageParams.get("threadId") ?? "";
 const storagePrefix = `${appName}.${repoParam || "default"}.review`;
 const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
 const CODEX_REPLY_POLL_INTERVAL_MS = 5000;
@@ -17,7 +16,6 @@ const state = {
   appMode,
   repoParam,
   sessionParam,
-  codexThreadParam,
   repo: null,
   currentSession: null,
   sessions: [],
@@ -26,6 +24,12 @@ const state = {
   activeFile: null,
   activeCommentId: null,
   fileSearch: "",
+  codeFind: {
+    open: false,
+    query: "",
+    matches: [],
+    activeIndex: -1,
+  },
   comments: [],
   currentReviewTarget: null,
   reviewCommits: { current: null, base: null },
@@ -83,10 +87,6 @@ const elements = {
   repoMeta: document.querySelector("#repoMeta"),
   refreshButton: document.querySelector("#refreshButton"),
   sessionsButton: document.querySelector("#sessionsButton"),
-  codexThreadForm: document.querySelector("#codexThreadForm"),
-  codexThreadInput: document.querySelector("#codexThreadInput"),
-  bindCodexThreadButton: document.querySelector("#bindCodexThreadButton"),
-  codexThreadStatus: document.querySelector("#codexThreadStatus"),
   prevCommentButton: document.querySelector("#prevCommentButton"),
   nextCommentButton: document.querySelector("#nextCommentButton"),
   openOnlyButton: document.querySelector("#openOnlyButton"),
@@ -103,6 +103,13 @@ const elements = {
   fileList: document.querySelector("#fileList"),
   activeFile: document.querySelector("#activeFile"),
   lineCount: document.querySelector("#lineCount"),
+  findCodeButton: document.querySelector("#findCodeButton"),
+  codeFindBar: document.querySelector("#codeFindBar"),
+  codeFindInput: document.querySelector("#codeFindInput"),
+  codeFindCount: document.querySelector("#codeFindCount"),
+  codeFindPrevButton: document.querySelector("#codeFindPrevButton"),
+  codeFindNextButton: document.querySelector("#codeFindNextButton"),
+  codeFindCloseButton: document.querySelector("#codeFindCloseButton"),
   editor: document.querySelector("#editor"),
   commentsList: document.querySelector("#commentsList"),
   commentsPanel: document.querySelector("#commentsPanel"),
@@ -155,7 +162,6 @@ async function startReview() {
     const payload = await getJson(`/api/sessions/${encodeURIComponent(state.sessionParam)}`);
     if (redirectToSessionMode(payload.session)) return;
     state.currentSession = payload.session;
-    await bindCodexThreadFromUrl();
     state.review = reviewStateFromTarget(payload.session.reviewTarget);
   }
   await refresh({ triggerCodex: true });
@@ -202,6 +208,9 @@ function renderDesktopChrome() {
   elements.browseRepoButton.hidden = false;
   window.inlineChatDesktop.onOpenRepository(() => {
     chooseRepositoryDirectory();
+  });
+  window.inlineChatDesktop.onFindCode?.(() => {
+    openCodeFind();
   });
 }
 
@@ -335,8 +344,9 @@ function renderSessionCard(session) {
   continueButton.addEventListener("click", () => openSession(session.id));
   const deleteButton = el("button", { type: "button", className: "danger ghost" }, "Delete");
   deleteButton.addEventListener("click", () => deleteSession(session));
+  const displayTitle = session.reviewSummaryTitle || session.title;
   const details = [
-    el("h3", {}, session.title),
+    el("h3", { title: displayTitle }, displayTitle),
     el("p", { className: "session-meta" }, `${formatReviewTarget(target)} · ${formatDate(session.updatedAt)}`),
   ];
   const baseCommitLine = formatBaseCommitSummary(session);
@@ -350,7 +360,7 @@ function renderSessionCard(session) {
 }
 
 async function deleteSession(session) {
-  const confirmed = window.confirm(`Delete review session "${session.title}" from history?`);
+  const confirmed = window.confirm(`Delete review session "${session.reviewSummaryTitle || session.title}" from history?`);
   if (!confirmed) return;
   await deleteJson(`/api/sessions/${encodeURIComponent(session.id)}`);
   state.sessions = state.sessions.filter((item) => item.id !== session.id);
@@ -463,7 +473,6 @@ async function importPaperPdf(event) {
       fileName: file.name,
       dataBase64,
       extractImages,
-      codex: state.codexThreadParam ? { threadId: state.codexThreadParam, source: "url" } : undefined,
     });
     setPaperImportStatus(`Imported ${payload.paper.pageCount} pages.`);
     openSession(payload.session.id);
@@ -501,7 +510,6 @@ async function fileToBase64(file) {
 }
 
 elements.refreshButton.addEventListener("click", () => refresh({ triggerCodex: true }));
-elements.codexThreadForm.addEventListener("submit", bindCodexThread);
 elements.prevCommentButton.addEventListener("click", () => jumpComment("previous"));
 elements.nextCommentButton.addEventListener("click", () => jumpComment("next"));
 elements.toggleCommentsPanel.addEventListener("click", () => setCommentsCollapsed(!state.commentsCollapsed));
@@ -535,6 +543,13 @@ elements.fileSearch.addEventListener("input", () => {
   renderFiles();
 });
 elements.editor.addEventListener("scroll", updateActiveFileFromScroll);
+elements.codeFindInput.addEventListener("input", updateCodeFindQuery);
+elements.codeFindInput.addEventListener("keydown", handleCodeFindInputKeydown);
+elements.codeFindPrevButton.addEventListener("click", () => jumpCodeFindMatch(-1));
+elements.codeFindNextButton.addEventListener("click", () => jumpCodeFindMatch(1));
+elements.codeFindCloseButton.addEventListener("click", closeCodeFind);
+elements.findCodeButton.addEventListener("click", openCodeFind);
+document.addEventListener("keydown", handleCodeFindShortcut);
 
 async function refresh(options = {}) {
   const scrollState = options.preserveScroll ? captureScrollState() : null;
@@ -562,7 +577,6 @@ async function refresh(options = {}) {
   }
 
   renderRepo();
-  renderCodexThreadBinding();
   renderReviewControls();
   renderFiles();
   renderCommentsPanel();
@@ -572,7 +586,6 @@ async function refresh(options = {}) {
   if (scrollState) restoreScrollState(scrollState);
   loadReviewRefs();
   if (notifyPendingResult?.notified?.some((item) => item.codexNotification?.ok)) {
-    renderCodexThreadBinding("Waiting for reply...");
     scheduleCodexReplyPoll({ restart: true });
   }
   syncCodexReplyPolling();
@@ -587,7 +600,7 @@ async function loadCurrentComments() {
 }
 
 async function notifyPendingCodexComments() {
-  if (!state.currentSession?.id || !state.currentSession?.codex?.threadId) {
+  if (!state.currentSession?.id) {
     return null;
   }
   return postJson("/api/comments/notify-pending", {
@@ -607,6 +620,145 @@ function restoreScrollState(scrollState) {
   elements.editor.scrollTop = scrollState.editor;
   elements.commentsList.scrollTop = scrollState.commentsList;
   elements.fileList.scrollTop = scrollState.fileList;
+}
+
+function handleCodeFindShortcut(event) {
+  const key = event.key.toLowerCase();
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && key === "f") {
+    event.preventDefault();
+    openCodeFind();
+    return;
+  }
+  if (event.key === "Escape" && state.codeFind.open && document.activeElement === elements.codeFindInput) {
+    event.preventDefault();
+    closeCodeFind();
+  }
+}
+
+function handleCodeFindInputKeydown(event) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    jumpCodeFindMatch(event.shiftKey ? -1 : 1);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    closeCodeFind();
+  }
+}
+
+function openCodeFind() {
+  state.codeFind.open = true;
+  renderCodeFindBar();
+  requestAnimationFrame(() => {
+    elements.codeFindInput.focus();
+    elements.codeFindInput.select();
+  });
+}
+
+function closeCodeFind() {
+  state.codeFind.open = false;
+  state.codeFind.query = "";
+  state.codeFind.matches = [];
+  state.codeFind.activeIndex = -1;
+  elements.codeFindInput.value = "";
+  renderDiffPreservingEditorScroll();
+}
+
+function updateCodeFindQuery() {
+  state.codeFind.query = elements.codeFindInput.value;
+  state.codeFind.activeIndex = 0;
+  syncCodeFindMatches();
+  renderDiffPreservingEditorScroll();
+  scrollActiveCodeFindMatch();
+}
+
+function jumpCodeFindMatch(direction) {
+  if (!state.codeFind.matches.length) return;
+  state.codeFind.activeIndex = (state.codeFind.activeIndex + direction + state.codeFind.matches.length) % state.codeFind.matches.length;
+  renderDiffPreservingEditorScroll();
+  scrollActiveCodeFindMatch();
+}
+
+function renderCodeFindBar() {
+  elements.codeFindBar.hidden = !state.codeFind.open;
+  if (!state.codeFind.open) return;
+  if (document.activeElement !== elements.codeFindInput) {
+    elements.codeFindInput.value = state.codeFind.query;
+  }
+  const total = state.codeFind.matches.length;
+  elements.codeFindCount.textContent = total ? `${state.codeFind.activeIndex + 1}/${total}` : "0/0";
+  elements.codeFindPrevButton.disabled = total === 0;
+  elements.codeFindNextButton.disabled = total === 0;
+}
+
+function syncCodeFindMatches() {
+  const previous = state.codeFind.matches[state.codeFind.activeIndex] ?? null;
+  const query = normalizedCodeFindQuery();
+  state.codeFind.matches = query ? collectCodeFindMatches(query) : [];
+  if (!state.codeFind.matches.length) {
+    state.codeFind.activeIndex = -1;
+    return;
+  }
+  const previousIndex = previous
+    ? state.codeFind.matches.findIndex((match) => match.key === previous.key && match.start === previous.start)
+    : -1;
+  if (previousIndex >= 0) {
+    state.codeFind.activeIndex = previousIndex;
+  } else if (state.codeFind.activeIndex < 0 || state.codeFind.activeIndex >= state.codeFind.matches.length) {
+    state.codeFind.activeIndex = 0;
+  }
+}
+
+function collectCodeFindMatches(query) {
+  const matches = [];
+  for (const line of visibleCodeFindLines()) {
+    const lowerText = line.text.toLowerCase();
+    let start = lowerText.indexOf(query);
+    while (start !== -1) {
+      matches.push({ key: line.key, filePath: line.filePath, start, end: start + query.length });
+      start = lowerText.indexOf(query, start + Math.max(query.length, 1));
+    }
+  }
+  return matches;
+}
+
+function visibleCodeFindLines() {
+  const lines = [];
+  for (const file of state.diffFiles) {
+    let searchLineIndex = 0;
+    if (file.kind !== "paper" && shouldCollapseDiffFile(file)) continue;
+    for (const hunk of file.hunks) {
+      for (const line of hunk.lines) {
+        lines.push({
+          key: codeFindLineKey(file.path, searchLineIndex),
+          filePath: file.path,
+          text: file.kind === "paper" ? paperSearchText(line.content) : line.content,
+        });
+        searchLineIndex += 1;
+      }
+    }
+  }
+  return lines;
+}
+
+function normalizedCodeFindQuery() {
+  return state.codeFind.query.trim().toLowerCase();
+}
+
+function activeCodeFindMatch() {
+  return state.codeFind.matches[state.codeFind.activeIndex] ?? null;
+}
+
+function scrollActiveCodeFindMatch() {
+  const match = activeCodeFindMatch();
+  if (!match) return;
+  state.activeFile = match.filePath;
+  updateActiveFileSelection({ scrollIntoView: true });
+  const row = elements.editor.querySelector(`[data-code-find-key="${cssEscape(match.key)}"]`);
+  row?.scrollIntoView({ block: "center" });
+}
+
+function codeFindLineKey(filePath, lineIndex) {
+  return `${filePath}:${lineIndex}`;
 }
 
 async function loadReviewRefs() {
@@ -733,56 +885,8 @@ function renderCommitSummary(label, commit) {
   );
 }
 
-function renderCodexThreadBinding(message = "") {
-  elements.codexThreadForm.hidden = !state.currentSession;
-  if (!state.currentSession) return;
-  const threadId = state.currentSession.codex?.threadId ?? "";
-  if (document.activeElement !== elements.codexThreadInput) {
-    elements.codexThreadInput.value = threadId;
-  }
-  elements.codexThreadStatus.textContent = message || (threadId ? "Bound" : "Not bound");
-}
-
-async function bindCodexThread(event) {
-  event.preventDefault();
-  if (!state.currentSession) return;
-  const threadId = elements.codexThreadInput.value.trim();
-  await bindCodexThreadValue(threadId, "manual");
-}
-
-async function bindCodexThreadFromUrl() {
-  if (!state.codexThreadParam || !state.currentSession || state.currentSession.codex?.threadId) return;
-  await bindCodexThreadValue(state.codexThreadParam, "url");
-}
-
-async function bindCodexThreadValue(threadId, source) {
-  if (!state.currentSession) return;
-  elements.bindCodexThreadButton.disabled = true;
-  renderCodexThreadBinding("Saving...");
-  try {
-    const payload = await postJson(`/api/sessions/${encodeURIComponent(state.currentSession.id)}/codex`, {
-      threadId,
-      source,
-    });
-    state.currentSession = payload.session;
-    renderRepo();
-    renderCodexThreadBinding(threadId ? "Bound" : "Cleared");
-  } catch (error) {
-    renderCodexThreadBinding(error.message);
-  } finally {
-    elements.bindCodexThreadButton.disabled = false;
-  }
-}
-
 function newSessionPayload() {
-  const payload = { reviewTarget: newSessionReviewTarget() };
-  if (state.codexThreadParam) {
-    payload.codex = {
-      threadId: state.codexThreadParam,
-      source: "url",
-    };
-  }
-  return payload;
+  return { reviewTarget: newSessionReviewTarget() };
 }
 
 function diffTotals() {
@@ -1075,6 +1179,8 @@ function fileSearchLabel(text) {
 }
 
 function renderDiff() {
+  syncCodeFindMatches();
+  renderCodeFindBar();
   elements.activeFile.textContent = reviewTitle();
   elements.lineCount.textContent = `${state.diffFiles.length} files`;
   elements.editor.classList.remove("empty-state");
@@ -1166,13 +1272,15 @@ function renderDiffFile(file) {
   const body = el("div", { className: "diff-file-body" });
   let previousOldLine = 0;
   let previousNewLine = 0;
+  let searchLineIndex = 0;
   for (const hunk of file.hunks) {
     const oldGap = Math.max(0, hunk.oldStart - previousOldLine - 1);
     const newGap = Math.max(0, hunk.newStart - previousNewLine - 1);
     const gap = Math.min(oldGap, newGap);
     if (gap > 0) body.append(renderFoldRow(file, previousOldLine + 1, previousNewLine + 1, gap));
     for (const line of hunk.lines) {
-      body.append(renderDiffLine(file, line));
+      body.append(renderDiffLine(file, line, codeFindLineKey(file.path, searchLineIndex)));
+      searchLineIndex += 1;
     }
     previousOldLine = hunk.lines.reduce((lineNumber, line) => line.oldLine ?? lineNumber, previousOldLine);
     previousNewLine = hunk.lines.reduce((lineNumber, line) => line.newLine ?? lineNumber, previousNewLine);
@@ -1203,9 +1311,14 @@ function renderPaperFile(file) {
   renderPdfDocument(file, viewer);
 
   const body = el("div", { className: "paper-body paper-markdown-fallback" });
+  let searchLineIndex = 0;
   for (const hunk of file.hunks) {
     for (const line of hunk.lines) {
-      body.append(renderPaperLine(file, line, { interactive: false }));
+      body.append(renderPaperLine(file, line, {
+        interactive: false,
+        searchKey: codeFindLineKey(file.path, searchLineIndex),
+      }));
+      searchLineIndex += 1;
     }
   }
   card.append(el("details", { className: "paper-markdown-details" },
@@ -1335,12 +1448,13 @@ function renderPaperLine(file, line, options = {}) {
   const row = el("div", {
     className: `paper-line${options.interactive === false ? " is-static" : ""}${comments.length ? " has-comment" : ""}${line.content.trim() ? "" : " is-blank"}`,
     id: options.interactive === false ? undefined : line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
+    "data-code-find-key": options.searchKey,
   });
   row.append(
     options.interactive === false
       ? undefined
       : line.newLine ? lineCommentButton(file, line) : el("div", { className: "line-comment-spacer" }, ""),
-    renderPaperMarkdownLine(file, line.content),
+    renderPaperMarkdownLine(file, line.content, options.searchKey),
   );
   if (options.interactive !== false && comments.length > 0) {
     const inlineContainer = el("div", { className: "line-comments paper-comments" });
@@ -1352,7 +1466,7 @@ function renderPaperLine(file, line, options = {}) {
   return row;
 }
 
-function renderPaperMarkdownLine(file, content) {
+function renderPaperMarkdownLine(file, content, searchKey) {
   const text = content.trim();
   if (!text) return el("div", { className: "paper-text paper-spacer" }, "");
   const image = text.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
@@ -1365,16 +1479,41 @@ function renderPaperMarkdownLine(file, content) {
   const heading = text.match(/^(#{1,6})\s+(.+)$/);
   if (heading) {
     const level = Math.min(6, heading[1].length + 1);
-    return el(`h${level}`, { className: "paper-heading" }, renderPaperInline(heading[2], file.paper?.id));
+    const headingNode = el(`h${level}`, { className: "paper-heading" }, renderPaperInline(heading[2], file.paper?.id));
+    renderCodeSearchMarks(headingNode, searchKey);
+    return headingNode;
   }
   if (text.startsWith(">")) {
-    return el("blockquote", { className: "paper-quote" }, renderPaperInline(text.replace(/^>\s?/, ""), file.paper?.id));
+    const quoteNode = el("blockquote", { className: "paper-quote" }, renderPaperInline(text.replace(/^>\s?/, ""), file.paper?.id));
+    renderCodeSearchMarks(quoteNode, searchKey);
+    return quoteNode;
   }
   const listItem = text.match(/^[-*]\s+(.+)$/);
   if (listItem) {
-    return el("div", { className: "paper-list-item" }, renderPaperInline(listItem[1], file.paper?.id));
+    const listNode = el("div", { className: "paper-list-item" }, renderPaperInline(listItem[1], file.paper?.id));
+    renderCodeSearchMarks(listNode, searchKey);
+    return listNode;
   }
-  return el("p", { className: "paper-text" }, renderPaperInline(text, file.paper?.id));
+  const paragraphNode = el("p", { className: "paper-text" }, renderPaperInline(text, file.paper?.id));
+  renderCodeSearchMarks(paragraphNode, searchKey);
+  return paragraphNode;
+}
+
+function paperSearchText(content) {
+  const text = content.trim();
+  if (!text) return "";
+  const image = text.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+  if (image) return image[1] || "";
+  const heading = text.match(/^(#{1,6})\s+(.+)$/);
+  if (heading) return paperInlineSearchText(heading[2]);
+  if (text.startsWith(">")) return paperInlineSearchText(text.replace(/^>\s?/, ""));
+  const listItem = text.match(/^[-*]\s+(.+)$/);
+  if (listItem) return paperInlineSearchText(listItem[1]);
+  return paperInlineSearchText(text);
+}
+
+function paperInlineSearchText(text) {
+  return text.replace(/`([^`]+)`|\[([^\]]+)\]\([^)]+\)/g, (_match, code, label) => code ?? label ?? "");
 }
 
 function renderPaperInline(text, paperId) {
@@ -1556,18 +1695,19 @@ function foldKey(filePath, oldStart, newStart, count) {
   return `${filePath}:${oldStart}:${newStart}:${count}`;
 }
 
-function renderDiffLine(file, line) {
+function renderDiffLine(file, line, searchKey) {
   const comments = line.newLine ? commentsForLine(file.path, line.newLine) : [];
   const row = el("div", {
     className: `diff-line ${line.type}${comments.length ? " has-comment" : ""}`,
     id: line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
+    "data-code-find-key": searchKey,
   });
   row.append(
     el("div", { className: "old-line-number" }, line.oldLine ?? ""),
     el("div", { className: "new-line-number" }, line.newLine ?? ""),
     line.newLine ? lineCommentButton(file, line) : el("div", { className: "line-comment-spacer" }, ""),
     el("div", { className: "diff-marker" }, lineMarker(line.type)),
-    renderCodeCell(file.path, line.content),
+    renderCodeCell(file.path, line.content, searchKey),
   );
   if (comments.length > 0) {
     const inlineContainer = el("div", { className: "line-comments" });
@@ -1579,9 +1719,10 @@ function renderDiffLine(file, line) {
   return row;
 }
 
-function renderCodeCell(filePath, content) {
+function renderCodeCell(filePath, content, searchKey) {
   const cell = el("div", { className: "code-text" });
   cell.append(highlightLine(content, filePath));
+  renderCodeSearchMarks(cell, searchKey);
   return cell;
 }
 
@@ -1775,8 +1916,10 @@ function renderCommentCard(comment, options = {}) {
   );
 
   const thread = el("div", { className: "thread" });
-  for (const message of comment.thread) {
-    thread.append(renderMessage(message));
+  for (const [index, message] of comment.thread.entries()) {
+    thread.append(renderMessage(message, {
+      hasLaterCodexReply: comment.thread.slice(index + 1).some((item) => item.author === "codex"),
+    }));
   }
   if (!options.compact && comment.status !== "resolved") {
     thread.append(renderReplyForm(comment));
@@ -1816,7 +1959,7 @@ function renderCommentCard(comment, options = {}) {
 }
 
 function canRetryCodexNotification(comment) {
-  if (!state.currentSession?.codex?.threadId || comment.status === "resolved") return false;
+  if (!state.currentSession || comment.status === "resolved") return false;
   const latest = comment.thread.at(-1);
   if (!latest || latest.author !== "user") return false;
   const status = latest.codexNotification?.status;
@@ -1892,7 +2035,7 @@ function nearestCommentIndex(comments, direction) {
   return visible.findLast((item) => item.row.getBoundingClientRect().top < threshold)?.index ?? comments.length - 1;
 }
 
-function renderMessage(message) {
+function renderMessage(message, options = {}) {
   const body = el("div", {
     className: `message-body${message.author === "codex" ? " is-structured" : ""}`,
   });
@@ -1906,7 +2049,8 @@ function renderMessage(message) {
     body,
   );
   if (message.codexNotification) {
-    content.append(renderCodexNotification(message.codexNotification));
+    const notification = renderCodexNotification(message.codexNotification, options);
+    if (notification) content.append(notification);
   }
   return el("div", { className: `message ${message.author}` },
     el("img", {
@@ -1919,9 +2063,10 @@ function renderMessage(message) {
   );
 }
 
-function renderCodexNotification(notification) {
+function renderCodexNotification(notification, options = {}) {
+  if (notification.status === "sent" && options.hasLaterCodexReply) return null;
   const detail = notification.status === "sent"
-    ? `Sent to Codex${notification.turnId ? ` · ${shortId(notification.turnId)}` : ""} · waiting for reply`
+    ? "Sent to Codex · waiting for reply"
     : notification.status === "failed"
       ? `Codex notify failed${notification.error ? `: ${notification.error}` : ""}`
       : "Not sent to Codex";
@@ -2061,7 +2206,7 @@ function renderReplyForm(comment) {
     const payload = await postJson(`/api/comments/${encodeURIComponent(comment.id)}/reply`, {
       body,
       author: "user",
-      notifyCodex: Boolean(state.currentSession?.codex?.threadId),
+      notifyCodex: true,
     });
     await refresh({ preserveScroll: true });
     handleCodexNotification(payload, payload.comment);
@@ -2071,11 +2216,10 @@ function renderReplyForm(comment) {
 
 function handleCodexNotification(payload, comment) {
   if (payload.codexNotification?.error) {
-    renderCodexThreadBinding(`Codex: ${payload.codexNotification.error}`);
+    console.warn(`Codex notify failed: ${payload.codexNotification.error}`);
     return;
   }
   if (!payload.codexNotification?.ok || !comment?.id) return;
-  renderCodexThreadBinding("Waiting for reply...");
   scheduleCodexReplyPoll({ restart: true });
 }
 
@@ -2097,7 +2241,7 @@ function scheduleCodexReplyPoll(options = {}) {
     try {
       await refresh({ preserveScroll: true });
     } catch (error) {
-      renderCodexThreadBinding(error.message);
+      console.warn(`Codex reply polling failed: ${error.message}`);
     }
   }, CODEX_REPLY_POLL_INTERVAL_MS);
 }
@@ -2344,6 +2488,43 @@ function highlightLine(line, filePath) {
   }
   if (lastIndex < line.length) fragment.append(line.slice(lastIndex));
   return fragment;
+}
+
+function renderCodeSearchMarks(root, searchKey) {
+  const ranges = state.codeFind.matches.filter((match) => match.key === searchKey);
+  if (!ranges.length) return root;
+  const activeMatch = activeCodeFindMatch();
+  const textNodes = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) textNodes.push(walker.currentNode);
+
+  let nodeStart = 0;
+  for (const textNode of textNodes) {
+    const text = textNode.nodeValue ?? "";
+    const nodeEnd = nodeStart + text.length;
+    const overlappingRanges = ranges.filter((range) => range.start < nodeEnd && range.end > nodeStart);
+    if (!overlappingRanges.length) {
+      nodeStart = nodeEnd;
+      continue;
+    }
+
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    for (const range of overlappingRanges) {
+      const start = Math.max(0, range.start - nodeStart);
+      const end = Math.min(text.length, range.end - nodeStart);
+      if (start > cursor) fragment.append(text.slice(cursor, start));
+      const isActive = activeMatch?.key === range.key && activeMatch.start === range.start;
+      fragment.append(el("mark", {
+        className: `code-find-match${isActive ? " is-active" : ""}`,
+      }, text.slice(start, end)));
+      cursor = end;
+    }
+    if (cursor < text.length) fragment.append(text.slice(cursor));
+    textNode.replaceWith(fragment);
+    nodeStart = nodeEnd;
+  }
+  return root;
 }
 
 function isMarkdown(filePath) {
