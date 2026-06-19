@@ -73,6 +73,8 @@ const gitWrapper = path.join(gitWrapperDir, "git");
 const fakeCodexDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-codex-"));
 const fakeCodex = path.join(fakeCodexDir, "codex");
 const appScript = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+assert.equal(fs.existsSync(path.resolve("public/rust-file-icon.png")), true);
+assert.match(appScript, /rust-file-icon\.png/);
 assert.match(appScript, /label: "Hide unmodified lines"/);
 assert.doesNotMatch(appScript, /function renderExpandedFold[\s\S]*label: `\$\{count\} unmodified/);
 const helpOutput = execFileSync(process.execPath, [

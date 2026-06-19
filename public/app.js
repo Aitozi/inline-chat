@@ -2211,11 +2211,13 @@ function cssEscape(value) {
 
 function fileIcon(filePath) {
   const info = fileKindInfo(filePath);
+  const symbolClass = info.icon || info.image ? "file-symbol" : "file-label";
   const node = el("span", {
-    className: `file-kind ${info.kind} ${info.icon ? "file-symbol" : "file-label"}`,
+    className: `file-kind ${info.kind} ${symbolClass}`,
     title: info.title ?? info.label,
   });
-  if (info.icon) node.append(fileSvgIcon(info.icon));
+  if (info.image) node.append(el("img", { className: "file-icon-image", src: info.image, alt: "", "aria-hidden": "true" }));
+  else if (info.icon) node.append(fileSvgIcon(info.icon));
   else node.append(info.label);
   return node;
 }
@@ -2240,7 +2242,7 @@ function fileKindInfo(filePath) {
   if (["scala", "sc"].includes(extension)) return { kind: "kind-scala", label: "Scala", icon: "scala" };
   if (extension === "py") return { kind: "kind-python", label: "Python", icon: "python" };
   if (extension === "go") return { kind: "kind-go", label: "GO" };
-  if (extension === "rs") return { kind: "kind-rust", label: "RS" };
+  if (extension === "rs") return { kind: "kind-rust", label: "Rust", image: "/rust-file-icon.png" };
   if (["c", "h"].includes(extension)) return { kind: "kind-c", label: "C" };
   if (["cc", "cpp", "cxx", "hpp", "hh", "hxx"].includes(extension)) return { kind: "kind-cpp", label: "C++" };
   if (["kt", "kts"].includes(extension)) return { kind: "kind-kotlin", label: "KT" };

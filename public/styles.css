@@ -875,6 +875,13 @@ button.danger:hover {
   width: 22px;
 }
 
+.file-icon-image {
+  display: block;
+  height: 22px;
+  object-fit: contain;
+  width: 22px;
+}
+
 .file-icon-fill {
   fill: currentColor;
 }
@@ -995,6 +1002,10 @@ button.danger:hover {
 .kind-rust {
   background: #ffebe9;
   color: #9a3412;
+}
+
+.file-symbol.kind-rust {
+  background: transparent;
 }
 
 .kind-c,
