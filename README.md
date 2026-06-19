@@ -47,6 +47,33 @@ If `serve` finds an existing inline-chat service on the requested port, it
 prints the repo-specific review URL for that shared service instead of starting
 a second process.
 
+## macOS app
+
+inline-chat can also run as a local macOS desktop app. The Electron shell starts
+the same Node server on a private localhost port and opens the existing review
+UI in a native window.
+
+```bash
+npm run app
+```
+
+Open a repository from the launcher with `Browse`, or use `File -> Open
+Repository...` / `Cmd+O`. To launch directly into a repository:
+
+```bash
+npm run app -- --repo /path/to/repo
+```
+
+To build an unsigned local `.app` directory:
+
+```bash
+npm run app:pack
+```
+
+The packaged app is written under `dist/`. The app stores review sessions and
+comments in the selected repository's `.git/inline-chat/` directory, the same as
+the CLI and browser service.
+
 ## CLI
 
 ```bash

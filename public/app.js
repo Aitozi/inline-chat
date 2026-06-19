@@ -58,6 +58,7 @@ const elements = {
   repoLauncher: document.querySelector("#repoLauncher"),
   repoForm: document.querySelector("#repoForm"),
   repoInput: document.querySelector("#repoInput"),
+  browseRepoButton: document.querySelector("#browseRepoButton"),
   repoFormError: document.querySelector("#repoFormError"),
   repoSummary: document.querySelector("#repoSummary"),
   repoSummaryPath: document.querySelector("#repoSummaryPath"),
@@ -111,6 +112,7 @@ const elements = {
 };
 
 renderAppModeChrome();
+renderDesktopChrome();
 
 if (!state.repoParam) {
   showRepoLauncher();
@@ -195,20 +197,27 @@ function renderAppModeChrome() {
   }
 }
 
+function renderDesktopChrome() {
+  if (!window.inlineChatDesktop) return;
+  elements.browseRepoButton.hidden = false;
+  window.inlineChatDesktop.onOpenRepository(() => {
+    chooseRepositoryDirectory();
+  });
+}
+
 function entryPath() {
   return state.appMode === "paper" ? "/paper" : "/";
 }
 
-elements.repoForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const input = elements.repoInput.value.trim();
-  if (!input) {
+async function openRepository(repoPath) {
+  const normalizedPath = repoPath.trim();
+  if (!normalizedPath) {
     showRepoError("Enter a repository directory.");
     return;
   }
   elements.repoFormError.hidden = true;
   try {
-    const payload = await getJson(`/api/resolve-repo?repo=${encodeURIComponent(input)}`);
+    const payload = await getJson(`/api/resolve-repo?repo=${encodeURIComponent(normalizedPath)}`);
     localStorage.setItem(`${appName}.lastRepo`, payload.repoRoot);
     const url = new URL(window.location.href);
     url.pathname = entryPath();
@@ -217,6 +226,28 @@ elements.repoForm.addEventListener("submit", async (event) => {
   } catch (error) {
     showRepoError(error.message);
   }
+}
+
+async function chooseRepositoryDirectory() {
+  if (!window.inlineChatDesktop) return;
+  elements.browseRepoButton.disabled = true;
+  try {
+    const repoPath = await window.inlineChatDesktop.chooseRepository();
+    if (!repoPath) return;
+    elements.repoInput.value = repoPath;
+    await openRepository(repoPath);
+  } finally {
+    elements.browseRepoButton.disabled = false;
+  }
+}
+
+elements.repoForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await openRepository(elements.repoInput.value);
+});
+
+elements.browseRepoButton.addEventListener("click", () => {
+  chooseRepositoryDirectory();
 });
 
 async function loadSessions() {
