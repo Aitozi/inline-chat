@@ -82,10 +82,17 @@ const fakeCodexDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-codex-")
 const fakeCodex = path.join(fakeCodexDir, "codex");
 const appScript = fs.readFileSync(path.resolve("public/app.js"), "utf8");
 const appHtml = fs.readFileSync(path.resolve("public/index.html"), "utf8");
+const appStyles = fs.readFileSync(path.resolve("public/styles.css"), "utf8");
 assert.equal(fs.existsSync(path.resolve("public/rust-file-icon.png")), true);
 assert.match(appScript, /rust-file-icon\.png/);
 assert.match(appScript, /label: "Hide unmodified lines"/);
 assert.doesNotMatch(appScript, /function renderExpandedFold[\s\S]*label: `\$\{count\} unmodified/);
+assert.match(appScript, /file\.lineCount - previousNewLine/);
+assert.match(appScript, /renderFoldRow\(file, previousOldLine \+ 1, previousNewLine \+ 1, trailingGap\)/);
+assert.match(appScript, /addEventListener\("scroll", scheduleActiveFileFromScroll, \{ passive: true \}\)/);
+assert.match(appScript, /requestAnimationFrame\(\(\) => \{\s*activeFileScrollFrame = null;\s*updateActiveFileFromScroll\(\);/);
+assert.match(appStyles, /content-visibility: auto;/);
+assert.match(appStyles, /contain-intrinsic-size: auto 18px;/);
 assert.match(appScript, /hasLaterCodexReply/);
 assert.doesNotMatch(appScript, /shortId\(notification\.turnId\)/);
 assert.doesNotMatch(appHtml, /codexThreadForm|Codex Thread|Bind/);
@@ -378,6 +385,30 @@ assert.equal(fs.realpathSync(otherRepoPayload.repoRoot), fs.realpathSync(otherDi
 const otherDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(otherDir)}&mode=working`);
 const otherDiffPayload = await otherDiffResponse.json();
 assert.deepEqual(otherDiffPayload.files.map((file) => file.path), ["other.js"]);
+assert.equal(otherDiffPayload.files[0].lineCount, 1);
+const tailFoldDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-tail-fold-"));
+execFileSync("git", ["init"], { cwd: tailFoldDir, stdio: "ignore" });
+fs.writeFileSync(
+  path.join(tailFoldDir, "tail.txt"),
+  Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n") + "\n",
+  "utf8",
+);
+execFileSync("git", ["add", "tail.txt"], { cwd: tailFoldDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "tail base"], { cwd: tailFoldDir, env: gitEnv, stdio: "ignore" });
+const tailFoldBaseBranch = execFileSync("git", ["branch", "--show-current"], {
+  cwd: tailFoldDir,
+  encoding: "utf8",
+}).trim();
+fs.writeFileSync(
+  path.join(tailFoldDir, "tail.txt"),
+  Array.from({ length: 30 }, (_, index) => index === 9 ? "line 10 changed" : `line ${index + 1}`).join("\n") + "\n",
+  "utf8",
+);
+const tailFoldDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(tailFoldDir)}&mode=base&base=${encodeURIComponent(tailFoldBaseBranch)}`);
+const tailFoldDiffPayload = await tailFoldDiffResponse.json();
+const tailFoldFile = tailFoldDiffPayload.files[0];
+assert.equal(tailFoldFile.lineCount, 30);
+assert.equal(tailFoldFile.hunks.at(-1).lines.at(-1).newLine < tailFoldFile.lineCount, true);
 const movingRefsDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-moving-refs-"));
 execFileSync("git", ["init"], { cwd: movingRefsDir, stdio: "ignore" });
 fs.writeFileSync(path.join(movingRefsDir, "moving.txt"), "base\n", "utf8");
@@ -489,8 +520,40 @@ const promptTitleSession = createReviewSession(advancedBaseDir, {
 const promptTitleSessionsResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(advancedBaseDir)}`);
 const promptTitleSessionsPayload = await promptTitleSessionsResponse.json();
 const promptTitleSessionPayload = promptTitleSessionsPayload.sessions.find((session) => session.id === promptTitleSession.id);
-assert.match(promptTitleSessionPayload.reviewSummaryTitle, /^Update feature\.txt/);
+assert.match(promptTitleSessionPayload.reviewSummaryTitle, /^Update feature logic/);
+assert.doesNotMatch(promptTitleSessionPayload.reviewSummaryTitle, /^Update .*\.txt/);
 assert.doesNotMatch(promptTitleSessionPayload.reviewSummaryTitle, /Review session|Comment id|Selected text/);
+const logicalSummaryDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-logical-summary-"));
+execFileSync("git", ["init"], { cwd: logicalSummaryDir, stdio: "ignore" });
+fs.mkdirSync(path.join(logicalSummaryDir, "src/catalog"), { recursive: true });
+fs.mkdirSync(path.join(logicalSummaryDir, "src/row"), { recursive: true });
+fs.writeFileSync(path.join(logicalSummaryDir, "src/catalog/core_options.rs"), "pub const LEGACY_TABLE_MODE: &str = \"legacy\";\n", "utf8");
+fs.writeFileSync(path.join(logicalSummaryDir, "src/row/binary_row.rs"), "pub fn legacy_table_mode() -> bool { false }\n", "utf8");
+execFileSync("git", ["add", "."], { cwd: logicalSummaryDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "base"], { cwd: logicalSummaryDir, env: gitEnv, stdio: "ignore" });
+const logicalSummaryBaseBranch = execFileSync("git", ["branch", "--show-current"], {
+  cwd: logicalSummaryDir,
+  encoding: "utf8",
+}).trim();
+fs.writeFileSync(path.join(logicalSummaryDir, "src/catalog/core_options.rs"), [
+  "pub const COLUMN_LEVEL_ALTER_TABLE_ENABLED: &str = \"column-level-alter-table.enabled\";",
+  "pub const COLUMN_LEVEL_ALTER_TABLE_MODE: &str = \"column-level-alter-table.mode\";",
+  "",
+].join("\n"), "utf8");
+fs.writeFileSync(path.join(logicalSummaryDir, "src/row/binary_row.rs"), [
+  "pub fn column_level_alter_table_field_count() -> usize { 1 }",
+  "pub fn column_level_alter_table_projected_row() -> bool { true }",
+  "",
+].join("\n"), "utf8");
+const logicalSummarySession = createReviewSession(logicalSummaryDir, {
+  reviewTarget: normalizeReviewTarget(logicalSummaryDir, { mode: "base", base: logicalSummaryBaseBranch }),
+  title: "Files only title should be replaced",
+});
+const logicalSummaryResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(logicalSummaryDir)}`);
+const logicalSummaryPayload = await logicalSummaryResponse.json();
+const logicalSummarySessionPayload = logicalSummaryPayload.sessions.find((session) => session.id === logicalSummarySession.id);
+assert.match(logicalSummarySessionPayload.reviewSummaryTitle, /^Update column-level alter table logic/);
+assert.doesNotMatch(logicalSummarySessionPayload.reviewSummaryTitle, /core_options\.rs|binary_row\.rs|Update 2 files/);
 const apiSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
   body: JSON.stringify({ reviewTarget: { mode: "working" }, title: "API working review" }),

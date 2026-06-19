@@ -267,7 +267,7 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier, reply
       return;
     }
     sendJson(response, 200, {
-      files: getReviewDiff(repoRoot, review),
+      files: enrichReviewDiffFiles(repoRoot, getReviewDiff(repoRoot, review), normalizedReview),
       review: normalizedReview,
       commits: summarizeReviewCommits(repoRoot, normalizedReview),
     });
@@ -527,6 +527,28 @@ function enrichSession(repoRoot, session) {
   };
 }
 
+function enrichReviewDiffFiles(repoRoot, files, reviewTarget) {
+  return files.map((file) => ({
+    ...file,
+    lineCount: reviewFileLineCount(repoRoot, file.path, reviewTarget),
+  }));
+}
+
+function reviewFileLineCount(repoRoot, filePath, reviewTarget) {
+  try {
+    return countTextLines(readTextFile(repoRoot, filePath, reviewTarget));
+  } catch {
+    return null;
+  }
+}
+
+function countTextLines(content) {
+  if (!content) return 0;
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.length;
+}
+
 function summarizeReviewTargetTitle(repoRoot, reviewTarget) {
   if (reviewTarget.mode === "paper") return reviewTarget.title || "Paper reading";
   try {
@@ -544,13 +566,16 @@ function summarizeDiffTitle(files) {
     deletions: total.deletions + (file.deletions ?? 0),
   }), { additions: 0, deletions: 0 });
   const stats = `(+${totals.additions}/-${totals.deletions})`;
-  if (files.length === 1) return `Update ${files[0].path} ${stats}`;
+  const logicalScope = summarizeLogicalDiffScope(files);
+  if (logicalScope) return `Update ${logicalScope} logic ${stats}`;
 
   const directory = commonDirectory(files.map((file) => file.path));
-  const scope = directory ? ` under ${directory}` : "";
-  const sample = files.slice(0, 3).map((file) => basenameForTitle(file.path)).join(", ");
-  const suffix = files.length > 3 ? ", ..." : "";
-  return `Update ${files.length} files${scope} ${stats}: ${sample}${suffix}`;
+  if (directory) return `Update ${humanizePathScope(directory)} logic ${stats}`;
+
+  const pathScope = summarizePathScope(files);
+  if (pathScope) return `Update ${pathScope} logic ${stats}`;
+
+  return `Update review scope ${stats}`;
 }
 
 function commonDirectory(paths) {
@@ -567,9 +592,181 @@ function commonDirectory(paths) {
   return common.join("/");
 }
 
-function basenameForTitle(filePath) {
-  return filePath.split("/").at(-1) || filePath;
+function summarizeLogicalDiffScope(files) {
+  const candidates = new Map();
+  let order = 0;
+  for (const file of files) {
+    for (const hunk of file.hunks ?? []) {
+      for (const line of hunk.lines ?? []) {
+        if (line.type !== "add" && line.type !== "delete") continue;
+        for (const tokens of tokenSequences(line.content)) {
+          for (const candidate of phraseCandidates(tokens)) {
+            const key = candidate.join(" ");
+            const current = candidates.get(key) ?? {
+              tokens: candidate,
+              score: 0,
+              order: order++,
+            };
+            current.score += phraseScore(candidate);
+            candidates.set(key, current);
+          }
+        }
+      }
+    }
+  }
+  const selected = [...candidates.values()]
+    .filter((candidate) => isUsefulScope(candidate.tokens))
+    .sort(compareScopeCandidates)[0];
+  return selected ? humanizeScopeWords(selected.tokens) : "";
 }
+
+function tokenSequences(content) {
+  return [...content.matchAll(/[A-Za-z][A-Za-z0-9_-]{2,}/g)]
+    .map((match) => splitIdentifierWords(match[0]))
+    .filter((tokens) => tokens.length > 0);
+}
+
+function splitIdentifierWords(value) {
+  return value
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+|_/)
+    .map((word) => word.toLowerCase())
+    .filter((word) => word.length > 2 && !TITLE_STOP_WORDS.has(word));
+}
+
+function phraseCandidates(tokens) {
+  const candidates = [];
+  const maxLength = Math.min(4, tokens.length);
+  for (let length = maxLength; length >= 1; length -= 1) {
+    for (let index = 0; index <= tokens.length - length; index += 1) {
+      candidates.push(tokens.slice(index, index + length));
+    }
+  }
+  return candidates;
+}
+
+function phraseScore(tokens) {
+  return tokens.length * tokens.length;
+}
+
+function isUsefulScope(tokens) {
+  if (!tokens.length) return false;
+  if (tokens.length === 1) return !WEAK_SCOPE_WORDS.has(tokens[0]);
+  return !WEAK_SCOPE_WORDS.has(tokens.at(-1));
+}
+
+function compareScopeCandidates(a, b) {
+  if (b.score !== a.score) return b.score - a.score;
+  if (b.tokens.length !== a.tokens.length) return b.tokens.length - a.tokens.length;
+  return a.order - b.order;
+}
+
+function summarizePathScope(files) {
+  const candidates = new Map();
+  let order = 0;
+  for (const file of files) {
+    const tokens = splitIdentifierWords(file.path.replace(/\.[^.]+$/, ""));
+    for (const candidate of phraseCandidates(tokens).filter((item) => item.length <= 3)) {
+      const key = candidate.join(" ");
+      const current = candidates.get(key) ?? {
+        tokens: candidate,
+        score: 0,
+        order: order++,
+      };
+      current.score += phraseScore(candidate);
+      candidates.set(key, current);
+    }
+  }
+  const selected = [...candidates.values()]
+    .filter((candidate) => isUsefulScope(candidate.tokens))
+    .sort(compareScopeCandidates)[0];
+  return selected ? humanizeScopeWords(selected.tokens) : "";
+}
+
+function humanizePathScope(value) {
+  return humanizeScopeWords(splitIdentifierWords(value));
+}
+
+function humanizeScopeWords(words) {
+  const result = [];
+  for (let index = 0; index < words.length; index += 1) {
+    const pair = `${words[index]} ${words[index + 1] ?? ""}`.trim();
+    if (HYPHENATED_TITLE_PAIRS.has(pair)) {
+      result.push(pair.replace(" ", "-"));
+      index += 1;
+      continue;
+    }
+    result.push(TITLE_WORD_REPLACEMENTS.get(words[index]) ?? words[index]);
+  }
+  return result.join(" ");
+}
+
+const TITLE_STOP_WORDS = new Set([
+  "and",
+  "are",
+  "async",
+  "await",
+  "bool",
+  "class",
+  "const",
+  "else",
+  "enum",
+  "export",
+  "false",
+  "from",
+  "function",
+  "impl",
+  "import",
+  "let",
+  "match",
+  "mod",
+  "mut",
+  "null",
+  "pub",
+  "return",
+  "self",
+  "static",
+  "str",
+  "string",
+  "struct",
+  "this",
+  "true",
+  "type",
+  "undefined",
+  "usize",
+  "void",
+]);
+
+const WEAK_SCOPE_WORDS = new Set([
+  "enabled",
+  "false",
+  "legacy",
+  "mode",
+  "name",
+  "new",
+  "old",
+  "true",
+  "value",
+]);
+
+const HYPHENATED_TITLE_PAIRS = new Set([
+  "case sensitive",
+  "column level",
+  "row level",
+]);
+
+const TITLE_WORD_REPLACEMENTS = new Map([
+  ["api", "API"],
+  ["cli", "CLI"],
+  ["css", "CSS"],
+  ["html", "HTML"],
+  ["http", "HTTP"],
+  ["json", "JSON"],
+  ["pdf", "PDF"],
+  ["sql", "SQL"],
+  ["ui", "UI"],
+  ["url", "URL"],
+]);
 
 function shortSha(value) {
   return value ? String(value).slice(0, 8) : "unknown";

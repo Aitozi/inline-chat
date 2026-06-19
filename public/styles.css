@@ -1331,6 +1331,11 @@ button.danger:hover {
   position: relative;
 }
 
+.diff-line:not(.has-comment) {
+  contain-intrinsic-size: auto 18px;
+  content-visibility: auto;
+}
+
 .diff-line:hover {
   background: var(--line-hover);
 }

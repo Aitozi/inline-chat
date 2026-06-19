@@ -11,6 +11,7 @@ const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
 const CODEX_REPLY_POLL_INTERVAL_MS = 5000;
 const CODEX_REPLY_POLL_WINDOW_MS = 120000;
 let pdfJsBrowserModule = null;
+let activeFileScrollFrame = null;
 
 const state = {
   appMode,
@@ -542,7 +543,7 @@ elements.fileSearch.addEventListener("input", () => {
   state.fileSearch = elements.fileSearch.value;
   renderFiles();
 });
-elements.editor.addEventListener("scroll", updateActiveFileFromScroll);
+elements.editor.addEventListener("scroll", scheduleActiveFileFromScroll, { passive: true });
 elements.codeFindInput.addEventListener("input", updateCodeFindQuery);
 elements.codeFindInput.addEventListener("keydown", handleCodeFindInputKeydown);
 elements.codeFindPrevButton.addEventListener("click", () => jumpCodeFindMatch(-1));
@@ -1285,6 +1286,8 @@ function renderDiffFile(file) {
     previousOldLine = hunk.lines.reduce((lineNumber, line) => line.oldLine ?? lineNumber, previousOldLine);
     previousNewLine = hunk.lines.reduce((lineNumber, line) => line.newLine ?? lineNumber, previousNewLine);
   }
+  const trailingGap = Number.isInteger(file.lineCount) ? Math.max(0, file.lineCount - previousNewLine) : 0;
+  if (trailingGap > 0) body.append(renderFoldRow(file, previousOldLine + 1, previousNewLine + 1, trailingGap));
   card.append(body);
   return card;
 }
@@ -2284,6 +2287,14 @@ function updateActiveFileFromScroll() {
     state.activeFile = path;
     updateActiveFileSelection();
   }
+}
+
+function scheduleActiveFileFromScroll() {
+  if (activeFileScrollFrame !== null) return;
+  activeFileScrollFrame = requestAnimationFrame(() => {
+    activeFileScrollFrame = null;
+    updateActiveFileFromScroll();
+  });
 }
 
 function scrollToFile(filePath) {
