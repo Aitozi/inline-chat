@@ -338,7 +338,9 @@ export function listComments(repoRoot, filters = {}) {
 function latestPendingCodexNotification(comment) {
   const latest = comment.thread.at(-1);
   if (!latest || latest.author !== "user" || !latest.codexNotification) return null;
-  return latest.codexNotification.status === "sent" ? latest.codexNotification : null;
+  return latest.codexNotification.status === "queued" || latest.codexNotification.status === "sent"
+    ? latest.codexNotification
+    : null;
 }
 
 export function getComment(repoRoot, id) {
@@ -423,6 +425,10 @@ export function recordCodexNotification(repoRoot, commentId, input = {}) {
 }
 
 function normalizeCodexNotificationStatus(input) {
+  if (input.status === "queued") return "queued";
+  if (input.status === "sent") return "sent";
+  if (input.status === "skipped") return "skipped";
+  if (input.status === "failed") return "failed";
   if (input.ok) return "sent";
   if (input.skipped) return "skipped";
   return "failed";

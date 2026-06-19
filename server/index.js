@@ -40,7 +40,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
 const PDFJS_BUILD_DIR = path.resolve(__dirname, "../node_modules/pdfjs-dist/build");
 const defaultCodexNotifier = createCodexNotifier();
-const CODEX_RENOTIFY_AFTER_MS = 30_000;
+const CODEX_RENOTIFY_AFTER_MS = 5 * 60 * 1000;
+const CODEX_REPLY_WAIT_TIMEOUT_MS = 30 * 60 * 1000;
+const CODEX_REPLY_WAIT_INTERVAL_MS = 2000;
 
 const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
@@ -55,12 +57,27 @@ const MIME_TYPES = {
   ".svg": "image/svg+xml",
 };
 
-export async function startServer({ repoRoot, port, codexNotifier = defaultCodexNotifier, baseUrl }) {
+export async function startServer({
+  repoRoot,
+  port,
+  codexNotifier = defaultCodexNotifier,
+  baseUrl,
+  codexReplyWaitTimeoutMs = CODEX_REPLY_WAIT_TIMEOUT_MS,
+  codexReplyWaitIntervalMs = CODEX_REPLY_WAIT_INTERVAL_MS,
+}) {
   const defaultRepoRoot = resolveRepoRoot(repoRoot ?? ".");
   let replyBaseUrl = baseUrl;
   const server = http.createServer(async (request, response) => {
     try {
-      await routeRequest({ request, response, defaultRepoRoot, codexNotifier, replyBaseUrl });
+      await routeRequest({
+        request,
+        response,
+        defaultRepoRoot,
+        codexNotifier,
+        replyBaseUrl,
+        codexReplyWaitTimeoutMs,
+        codexReplyWaitIntervalMs,
+      });
     } catch (error) {
       sendJson(response, error.statusCode ?? 500, { error: error.message });
     }
@@ -79,11 +96,28 @@ export async function startServer({ repoRoot, port, codexNotifier = defaultCodex
   return server;
 }
 
-async function routeRequest({ request, response, defaultRepoRoot, codexNotifier, replyBaseUrl }) {
+async function routeRequest({
+  request,
+  response,
+  defaultRepoRoot,
+  codexNotifier,
+  replyBaseUrl,
+  codexReplyWaitTimeoutMs,
+  codexReplyWaitIntervalMs,
+}) {
   const url = new URL(request.url, "http://localhost");
   if (url.pathname.startsWith("/api/")) {
     const repoRoot = resolveRequestRepoRoot(url, defaultRepoRoot);
-    await routeApi({ request, response, repoRoot, url, codexNotifier, replyBaseUrl });
+    await routeApi({
+      request,
+      response,
+      repoRoot,
+      url,
+      codexNotifier,
+      replyBaseUrl,
+      codexReplyWaitTimeoutMs,
+      codexReplyWaitIntervalMs,
+    });
     return;
   }
   serveStatic(response, url.pathname);
@@ -94,7 +128,16 @@ function resolveRequestRepoRoot(url, defaultRepoRoot) {
   return repo ? resolveRepoRoot(repo) : defaultRepoRoot;
 }
 
-async function routeApi({ request, response, repoRoot, url, codexNotifier, replyBaseUrl }) {
+async function routeApi({
+  request,
+  response,
+  repoRoot,
+  url,
+  codexNotifier,
+  replyBaseUrl,
+  codexReplyWaitTimeoutMs,
+  codexReplyWaitIntervalMs,
+}) {
   if (request.method === "GET" && url.pathname === "/api/resolve-repo") {
     const input = url.searchParams.get("repo");
     if (!input) return sendJson(response, 400, { error: "Missing repo path." });
@@ -310,8 +353,10 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier, reply
       notify: body.notifyCodex !== false,
       codexNotifier,
       replyBaseUrl,
+      codexReplyWaitTimeoutMs,
+      codexReplyWaitIntervalMs,
     });
-    sendJson(response, 201, { comment, codexNotification });
+    sendJson(response, 201, { comment: getComment(repoRoot, comment.id), codexNotification });
     return;
   }
 
@@ -332,6 +377,8 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier, reply
           notify: true,
           codexNotifier,
           replyBaseUrl,
+          codexReplyWaitTimeoutMs,
+          codexReplyWaitIntervalMs,
         }),
       });
     }
@@ -352,8 +399,10 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier, reply
       notify: body.notifyCodex !== false,
       codexNotifier,
       replyBaseUrl,
+      codexReplyWaitTimeoutMs,
+      codexReplyWaitIntervalMs,
     });
-    sendJson(response, 200, { comment, codexNotification });
+    sendJson(response, 200, { comment: getComment(repoRoot, comment.id), codexNotification });
     return;
   }
 
@@ -366,6 +415,8 @@ async function routeApi({ request, response, repoRoot, url, codexNotifier, reply
       notify: true,
       codexNotifier,
       replyBaseUrl,
+      codexReplyWaitTimeoutMs,
+      codexReplyWaitIntervalMs,
     });
     sendJson(response, 200, { comment: getComment(repoRoot, comment.id), codexNotification });
     return;
@@ -405,27 +456,76 @@ function shouldNotifyPendingCodexComment(comment) {
   const notification = latest.codexNotification;
   if (!notification) return true;
   if (notification.status === "failed" || notification.status === "skipped") return true;
+  if (notification.status === "queued") return false;
   if (notification.status !== "sent") return false;
   const sentAt = Date.parse(notification.createdAt ?? "");
   if (!Number.isFinite(sentAt)) return true;
   return Date.now() - sentAt >= CODEX_RENOTIFY_AFTER_MS;
 }
 
-async function notifyAndRecordCodexForReply({ repoRoot, comment, notify, codexNotifier, replyBaseUrl }) {
+async function notifyAndRecordCodexForReply({
+  repoRoot,
+  comment,
+  notify,
+  codexNotifier,
+  replyBaseUrl,
+  codexReplyWaitTimeoutMs,
+  codexReplyWaitIntervalMs,
+}) {
   const latest = comment.thread.at(-1);
-  const codexNotification = await notifyCodexForReply({ repoRoot, comment, notify, codexNotifier, replyBaseUrl });
-  if (notify && latest?.author === "user") {
-    recordCodexNotification(repoRoot, comment.id, {
-      ...codexNotification,
-      messageId: latest.id,
-    });
+  if (!notify || latest?.author !== "user" || !comment.sessionId) {
+    return { ok: false, skipped: true, status: "skipped" };
   }
-  return codexNotification;
+  const queuedNotification = {
+    ok: true,
+    queued: true,
+    status: "queued",
+    threadId: null,
+    turnId: null,
+    error: null,
+  };
+  recordCodexNotification(repoRoot, comment.id, {
+    ...queuedNotification,
+    messageId: latest.id,
+  });
+  void notifyCodexForReply({
+    repoRoot,
+    commentId: comment.id,
+    messageId: latest.id,
+    notify,
+    codexNotifier,
+    replyBaseUrl,
+    codexReplyWaitTimeoutMs,
+    codexReplyWaitIntervalMs,
+  });
+  return queuedNotification;
 }
 
-async function notifyCodexForReply({ repoRoot, comment, notify, codexNotifier, replyBaseUrl }) {
-  if (!notify || comment.thread.at(-1)?.author !== "user" || !comment.sessionId) {
-    return { ok: false, skipped: true };
+async function notifyCodexForReply({
+  repoRoot,
+  commentId,
+  messageId,
+  notify,
+  codexNotifier,
+  replyBaseUrl,
+  codexReplyWaitTimeoutMs,
+  codexReplyWaitIntervalMs,
+}) {
+  let comment;
+  try {
+    comment = getComment(repoRoot, commentId);
+  } catch (error) {
+    console.warn(`[inline-chat] Failed to load comment ${commentId} for Codex notification: ${error.message}`);
+    return;
+  }
+  if (!notify || !commentStillNeedsCodexReply(repoRoot, commentId, messageId) || !comment.sessionId) {
+    recordCodexNotification(repoRoot, commentId, {
+      ok: false,
+      skipped: true,
+      status: "skipped",
+      messageId,
+    });
+    return;
   }
   const session = getReviewSession(repoRoot, comment.sessionId);
   const threadId = normalizeCodexThreadId(session.codex?.threadId);
@@ -451,17 +551,66 @@ async function notifyCodexForReply({ repoRoot, comment, notify, codexNotifier, r
       comment,
       replyBaseUrl,
       onThreadStarted: persistThreadId,
+      shouldStart: () => commentStillNeedsCodexReply(repoRoot, commentId, messageId),
+      waitUntilComplete: () => waitForCodexReply({
+        repoRoot,
+        commentId,
+        messageId,
+        timeoutMs: codexReplyWaitTimeoutMs,
+        intervalMs: codexReplyWaitIntervalMs,
+      }),
     });
+    if (result.skipped) {
+      recordCodexNotification(repoRoot, commentId, {
+        ...result,
+        status: "skipped",
+        messageId,
+      });
+      return;
+    }
     await persistThreadId(result.threadId);
-    return result;
+    recordCodexNotification(repoRoot, commentId, {
+      ...result,
+      status: "sent",
+      messageId,
+    });
   } catch (error) {
     console.warn(`[inline-chat] Failed to notify Codex${threadId ? ` thread ${threadId}` : ""}: ${error.message}`);
-    return {
+    recordCodexNotification(repoRoot, commentId, {
       ok: false,
       threadId: threadId || null,
       error: error.message,
-    };
+      status: "failed",
+      messageId,
+    });
   }
+}
+
+function commentStillNeedsCodexReply(repoRoot, commentId, messageId) {
+  let comment;
+  try {
+    comment = getComment(repoRoot, commentId);
+  } catch {
+    return false;
+  }
+  if (comment.status === "resolved") return false;
+  const messageIndex = comment.thread.findIndex((message) => message.id === messageId);
+  if (messageIndex < 0) return false;
+  const message = comment.thread[messageIndex];
+  if (message.author !== "user") return false;
+  return !comment.thread.slice(messageIndex + 1).some((item) => item.author === "codex");
+}
+
+async function waitForCodexReply({ repoRoot, commentId, messageId, timeoutMs, intervalMs }) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!commentStillNeedsCodexReply(repoRoot, commentId, messageId)) return;
+    await sleep(intervalMs);
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function readReviewTarget(repoRoot, url) {

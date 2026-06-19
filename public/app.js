@@ -8,6 +8,8 @@ const repoParam = pageParams.get("repo") ?? "";
 const sessionParam = pageParams.get("session") ?? "";
 const storagePrefix = `${appName}.${repoParam || "default"}.review`;
 const DIFF_AUTO_COLLAPSE_CHANGED_LINE_THRESHOLD = 300;
+const MESSAGE_COLLAPSE_CHAR_THRESHOLD = 420;
+const MESSAGE_COLLAPSE_LINE_THRESHOLD = 8;
 const CODEX_REPLY_POLL_INTERVAL_MS = 5000;
 const CODEX_REPLY_POLL_WINDOW_MS = 120000;
 let pdfJsBrowserModule = null;
@@ -46,6 +48,7 @@ const state = {
   expandedDiffFiles: new Set(),
   reviewedFiles: new Set(),
   expandedFolds: new Set(),
+  expandedMessages: new Set(),
   loadingFolds: new Set(),
   foldErrors: new Map(),
   fileTextCache: new Map(),
@@ -598,6 +601,16 @@ async function loadCurrentComments() {
     getJson(`/api/comments?${commentParams({ scope: "all" })}`),
   ]);
   state.comments = annotateComments(currentComments.comments, allComments.comments);
+}
+
+async function refreshCommentsOnly(options = {}) {
+  const scrollState = options.preserveScroll ? captureScrollState() : null;
+  await loadCurrentComments();
+  renderVisibleInlineComments();
+  renderCommentsPanel();
+  updateCommentJumpControls();
+  if (scrollState) restoreScrollState(scrollState);
+  syncCodexReplyPolling();
 }
 
 async function notifyPendingCodexComments() {
@@ -1405,6 +1418,8 @@ function renderPdfPageShell(file, pageNumber) {
   const shell = el("section", {
     className: `pdf-page${comments.length ? " has-comment" : ""}`,
     id: lineAnchor(file.path, pageNumber),
+    "data-file-path": file.path,
+    "data-line-number": String(pageNumber),
     "data-page": String(pageNumber),
   });
   shell.append(
@@ -1452,6 +1467,8 @@ function renderPaperLine(file, line, options = {}) {
     className: `paper-line${options.interactive === false ? " is-static" : ""}${comments.length ? " has-comment" : ""}${line.content.trim() ? "" : " is-blank"}`,
     id: options.interactive === false ? undefined : line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
     "data-code-find-key": options.searchKey,
+    "data-file-path": options.interactive === false || !line.newLine ? undefined : file.path,
+    "data-line-number": options.interactive === false || !line.newLine ? undefined : String(line.newLine),
   });
   row.append(
     options.interactive === false
@@ -1704,6 +1721,8 @@ function renderDiffLine(file, line, searchKey) {
     className: `diff-line ${line.type}${comments.length ? " has-comment" : ""}`,
     id: line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
     "data-code-find-key": searchKey,
+    "data-file-path": line.newLine ? file.path : undefined,
+    "data-line-number": line.newLine ? String(line.newLine) : undefined,
   });
   row.append(
     el("div", { className: "old-line-number" }, line.oldLine ?? ""),
@@ -1768,7 +1787,8 @@ function openInlineForm(file, line) {
     const intent = data.get("intent") === "task" ? "task" : "question";
     if (!body) return;
     const payload = await postJson("/api/comments", buildCommentPayload(file, line, body, intent));
-    await refresh();
+    form.remove();
+    await refreshCommentsOnly({ preserveScroll: true });
     scrollToLineWhenReady(file.path, line.newLine);
     handleCodexNotification(payload, payload.comment);
   });
@@ -1781,6 +1801,41 @@ function closeInlineForms() {
   for (const form of document.querySelectorAll(".inline-form")) {
     form.remove();
   }
+}
+
+function renderVisibleInlineComments() {
+  for (const row of elements.editor.querySelectorAll("[data-file-path][data-line-number]")) {
+    const filePath = row.dataset.filePath;
+    const lineNumber = Number(row.dataset.lineNumber);
+    if (!filePath || !Number.isFinite(lineNumber)) continue;
+    const comments = commentsForLine(filePath, lineNumber);
+    renderInlineCommentsForRow(row, comments);
+  }
+}
+
+function renderInlineCommentsForRow(row, comments) {
+  const existing = [...row.children].find((child) => child.classList?.contains("line-comments"));
+  const forms = existing ? [...existing.children].filter((child) => child.matches(".inline-form")) : [];
+  if (comments.length === 0 && forms.length === 0) {
+    existing?.remove();
+    row.classList.remove("has-comment");
+    return;
+  }
+  const container = existing ?? el("div", { className: inlineCommentContainerClass(row) });
+  for (const card of container.querySelectorAll(":scope > .comment-card")) {
+    card.remove();
+  }
+  for (const comment of comments) {
+    container.append(renderCommentCard(comment));
+  }
+  if (!existing) row.append(container);
+  row.classList.toggle("has-comment", comments.length > 0);
+}
+
+function inlineCommentContainerClass(row) {
+  if (row.classList.contains("pdf-page")) return "line-comments pdf-comments";
+  if (row.classList.contains("paper-line")) return "line-comments paper-comments";
+  return "line-comments";
 }
 
 function setupCommentIntentControls(form) {
@@ -1935,7 +1990,7 @@ function renderCommentCard(comment, options = {}) {
       const retryCodexButton = el("button", { type: "button", "data-action": "retry-codex" }, "Retry Codex");
       retryCodexButton.addEventListener("click", async () => {
         const payload = await postJson(`/api/comments/${encodeURIComponent(comment.id)}/notify`, {});
-        await refresh({ preserveScroll: true });
+        await refreshCommentsOnly({ preserveScroll: true });
         handleCodexNotification(payload, payload.comment);
       });
       actions.append(retryCodexButton);
@@ -1944,7 +1999,7 @@ function renderCommentCard(comment, options = {}) {
       const resolveButton = el("button", { type: "button", "data-action": "resolve" }, "Resolve");
       resolveButton.addEventListener("click", async () => {
         await postJson(`/api/comments/${encodeURIComponent(comment.id)}/resolve`, {});
-        await refresh({ preserveScroll: true });
+        await refreshCommentsOnly({ preserveScroll: true });
       });
       actions.append(resolveButton);
     }
@@ -1953,7 +2008,7 @@ function renderCommentCard(comment, options = {}) {
       const confirmed = window.confirm("Delete this comment thread?");
       if (!confirmed) return;
       await deleteJson(`/api/comments/${encodeURIComponent(comment.id)}`);
-      await refresh({ preserveScroll: true });
+      await refreshCommentsOnly({ preserveScroll: true });
     });
     actions.append(deleteButton);
     card.append(actions);
@@ -2039,8 +2094,11 @@ function nearestCommentIndex(comments, direction) {
 }
 
 function renderMessage(message, options = {}) {
+  const collapsible = isMessageCollapsible(message);
+  const expanded = state.expandedMessages.has(messageCollapseKey(message));
+  const collapsed = collapsible && !expanded;
   const body = el("div", {
-    className: `message-body${message.author === "codex" ? " is-structured" : ""}`,
+    className: `message-body${message.author === "codex" ? " is-structured" : ""}${collapsible ? " is-collapsible" : ""}${collapsed ? " is-collapsed" : ""}`,
   });
   if (message.author === "codex") {
     body.append(renderStructuredText(message.body));
@@ -2051,6 +2109,19 @@ function renderMessage(message, options = {}) {
     el("div", { className: "message-meta" }, `${message.author} · ${formatDate(message.createdAt)}`),
     body,
   );
+  if (collapsible) {
+    const toggle = el("button", {
+      className: "message-collapse-button",
+      type: "button",
+      "data-action": "toggle-message-collapse",
+      "aria-expanded": expanded ? "true" : "false",
+      title: expanded ? "Collapse message" : "Expand message",
+    }, expanded ? "Collapse" : "Show more");
+    toggle.addEventListener("click", () => {
+      toggleMessageCollapse(message);
+    });
+    content.append(toggle);
+  }
   if (message.codexNotification) {
     const notification = renderCodexNotification(message.codexNotification, options);
     if (notification) content.append(notification);
@@ -2066,9 +2137,29 @@ function renderMessage(message, options = {}) {
   );
 }
 
+function isMessageCollapsible(message) {
+  const text = String(message.body ?? "");
+  return text.length > MESSAGE_COLLAPSE_CHAR_THRESHOLD
+    || text.split(/\r?\n/).length > MESSAGE_COLLAPSE_LINE_THRESHOLD;
+}
+
+function messageCollapseKey(message) {
+  return message.id ?? `${message.author}:${message.createdAt ?? ""}:${String(message.body ?? "").length}`;
+}
+
+function toggleMessageCollapse(message) {
+  const key = messageCollapseKey(message);
+  if (state.expandedMessages.has(key)) state.expandedMessages.delete(key);
+  else state.expandedMessages.add(key);
+  renderVisibleInlineComments();
+  renderCommentsPanel();
+}
+
 function renderCodexNotification(notification, options = {}) {
-  if (notification.status === "sent" && options.hasLaterCodexReply) return null;
-  const detail = notification.status === "sent"
+  if ((notification.status === "queued" || notification.status === "sent") && options.hasLaterCodexReply) return null;
+  const detail = notification.status === "queued"
+    ? "Queued for Codex"
+    : notification.status === "sent"
     ? "Sent to Codex · waiting for reply"
     : notification.status === "failed"
       ? `Codex notify failed${notification.error ? `: ${notification.error}` : ""}`
@@ -2211,7 +2302,7 @@ function renderReplyForm(comment) {
       author: "user",
       notifyCodex: true,
     });
-    await refresh({ preserveScroll: true });
+    await refreshCommentsOnly({ preserveScroll: true });
     handleCodexNotification(payload, payload.comment);
   });
   return form;
@@ -2242,7 +2333,7 @@ function scheduleCodexReplyPoll(options = {}) {
   state.codexReplyPollTimer = window.setTimeout(async () => {
     state.codexReplyPollTimer = null;
     try {
-      await refresh({ preserveScroll: true });
+      await refreshCommentsOnly({ preserveScroll: true });
     } catch (error) {
       console.warn(`Codex reply polling failed: ${error.message}`);
     }

@@ -40,6 +40,19 @@ function queueCodexResponse(proc, response) {
   });
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor(predicate, message, { timeoutMs = 1000, intervalMs = 10 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await sleep(intervalMs);
+  }
+  assert.fail(message);
+}
+
 execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
 fs.writeFileSync(path.join(dir, "sample.js"), "const value = 1;\nconsole.log(value);\n", "utf8");
 execFileSync("git", ["add", "sample.js"], { cwd: dir, stdio: "ignore" });
@@ -83,6 +96,7 @@ const fakeCodex = path.join(fakeCodexDir, "codex");
 const appScript = fs.readFileSync(path.resolve("public/app.js"), "utf8");
 const appHtml = fs.readFileSync(path.resolve("public/index.html"), "utf8");
 const appStyles = fs.readFileSync(path.resolve("public/styles.css"), "utf8");
+const serverScript = fs.readFileSync(path.resolve("server/index.js"), "utf8");
 assert.equal(fs.existsSync(path.resolve("public/rust-file-icon.png")), true);
 assert.match(appScript, /rust-file-icon\.png/);
 assert.match(appScript, /label: "Hide unmodified lines"/);
@@ -93,8 +107,25 @@ assert.match(appScript, /addEventListener\("scroll", scheduleActiveFileFromScrol
 assert.match(appScript, /requestAnimationFrame\(\(\) => \{\s*activeFileScrollFrame = null;\s*updateActiveFileFromScroll\(\);/);
 assert.match(appStyles, /content-visibility: auto;/);
 assert.match(appStyles, /contain-intrinsic-size: auto 18px;/);
+assert.match(appStyles, /\.diff-line \{\s+display: grid;[\s\S]*?min-width: max-content;/);
+assert.match(appStyles, /\.diff-file-body \{[\s\S]*?min-width: max-content;/);
+assert.match(appStyles, /\.editor \{[\s\S]*?container-type: inline-size;/);
+assert.match(appStyles, /\.diff-line > \.line-comments \{[\s\S]*?position: sticky;[\s\S]*?max-width:/);
+assert.match(appScript, /async function refreshCommentsOnly/);
+assert.match(appScript, /await refreshCommentsOnly\(\{ preserveScroll: true \}\);/);
+assert.doesNotMatch(appScript, /await refresh\(\{ preserveScroll: true \}\);\s*handleCodexNotification/);
+assert.doesNotMatch(appScript, /await refresh\(\);\s*scrollToLineWhenReady/);
+assert.doesNotMatch(appScript, /replaceChildren\(\.\.\.forms\)/);
+assert.match(appScript, /querySelectorAll\(":scope > \.comment-card"\)/);
 assert.match(appScript, /hasLaterCodexReply/);
+assert.match(appScript, /Queued for Codex/);
+assert.match(appScript, /MESSAGE_COLLAPSE_CHAR_THRESHOLD/);
+assert.match(appScript, /state\.expandedMessages/);
+assert.match(appScript, /data-action": "toggle-message-collapse"/);
+assert.match(appStyles, /\.message-body\.is-collapsed/);
+assert.match(appStyles, /\.message-collapse-button/);
 assert.doesNotMatch(appScript, /shortId\(notification\.turnId\)/);
+assert.match(serverScript, /CODEX_RENOTIFY_AFTER_MS = 5 \* 60 \* 1000/);
 assert.doesNotMatch(appHtml, /codexThreadForm|Codex Thread|Bind/);
 assert.match(appScript, /handleCodeFindShortcut/);
 assert.match(appScript, /renderCodeSearchMarks/);
@@ -188,6 +219,79 @@ assert.deepEqual(
 assert.deepEqual(resumedFallbackThreads, ["fresh-thread"]);
 fallbackNotifier.shutdown();
 process.env.PATH = `${gitWrapperDir}${path.delimiter}${originalPath}`;
+
+const queuedRpcCalls = [];
+let releaseFirstQueuedTurn;
+const firstQueuedTurnCompleted = new Promise((resolve) => {
+  releaseFirstQueuedTurn = resolve;
+});
+const queuedNotifier = createCodexNotifier({
+  codexBin: fakeCodex,
+  requestTimeoutMs: 1000,
+  spawnImpl: () => {
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdin = {
+      writable: true,
+      write(chunk) {
+        for (const line of chunk.toString("utf8").split("\n").filter(Boolean)) {
+          const message = JSON.parse(line);
+          if (!message.id) continue;
+          queuedRpcCalls.push(message);
+          if (message.method === "thread/start") {
+            queueCodexResponse(proc, { id: message.id, result: { thread: { id: "queued-thread" } } });
+          } else if (message.method === "turn/start") {
+            queueCodexResponse(proc, { id: message.id, result: { turn: { id: `queued-turn-${queuedRpcCalls.filter((call) => call.method === "turn/start").length}` } } });
+          } else {
+            queueCodexResponse(proc, { id: message.id, result: {} });
+          }
+        }
+      },
+    };
+    proc.kill = () => proc.emit("close", null, "SIGTERM");
+    return proc;
+  },
+  log: () => {},
+});
+const queuedComment = (id, body) => ({
+  id,
+  sessionId: "queued-session",
+  intent: "task",
+  filePath: "sample.js",
+  startLine: 1,
+  thread: [{ author: "user", body }],
+});
+const firstQueuedNotify = queuedNotifier.notifyCommentReply({
+  repoRoot: dir,
+  session: { id: "queued-session", reviewTarget: { mode: "working" } },
+  comment: queuedComment("queued-comment-1", "first"),
+  waitUntilComplete: () => firstQueuedTurnCompleted,
+});
+await waitFor(
+  () => queuedRpcCalls.filter((call) => call.method === "turn/start").length === 1,
+  "first queued Codex notification should start",
+);
+const secondQueuedNotify = queuedNotifier.notifyCommentReply({
+  threadId: "queued-thread",
+  repoRoot: dir,
+  session: { id: "queued-session", reviewTarget: { mode: "working" } },
+  comment: queuedComment("queued-comment-2", "second"),
+});
+await sleep(30);
+assert.equal(
+  queuedRpcCalls.filter((call) => call.method === "turn/start").length,
+  1,
+  "second Codex notification must wait for the first comment to complete",
+);
+releaseFirstQueuedTurn();
+await Promise.all([firstQueuedNotify, secondQueuedNotify]);
+assert.equal(
+  queuedRpcCalls.filter((call) => call.method === "turn/start").length,
+  2,
+  "queued Codex notification should start after the previous comment completes",
+);
+queuedNotifier.shutdown();
 
 assert.equal(fs.realpathSync(resolveRepoRoot(dir)), fs.realpathSync(dir));
 assert.deepEqual(listRepoFiles(dir), ["sample.js"]);
@@ -587,9 +691,14 @@ const refreshNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/
 const refreshNotifyPayload = await refreshNotifyResponse.json();
 assert.equal(refreshNotifyResponse.ok, true);
 assert.deepEqual(refreshNotifyPayload.notified.map((item) => item.commentId), [refreshNotifyCommentPayload.comment.id]);
-assert.equal(codexNotifications.length, 1);
+assert.equal(refreshNotifyPayload.notified[0].codexNotification.status, "queued");
+await waitFor(() => codexNotifications.length === 1, "pending Codex notification should run in the background");
 assert.equal(codexNotifications[0].comment.id, refreshNotifyCommentPayload.comment.id);
 assert.equal(codexNotifications[0].threadId, "");
+await waitFor(
+  () => getReviewSession(dir, firstSession.id).codex.threadId === "019e-auto-thread",
+  "auto Codex thread id should be persisted",
+);
 assert.equal(getReviewSession(dir, firstSession.id).codex.threadId, "019e-auto-thread");
 const immediateRefreshNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/notify-pending?repo=${encodeURIComponent(dir)}`, {
   method: "POST",
@@ -616,7 +725,8 @@ const createNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/c
 const createNotifyPayload = await createNotifyResponse.json();
 assert.equal(createNotifyResponse.ok, true);
 assert.equal(createNotifyPayload.codexNotification.ok, true);
-assert.equal(codexNotifications.length, 1);
+assert.equal(createNotifyPayload.codexNotification.status, "queued");
+await waitFor(() => codexNotifications.length === 1, "created comment Codex notification should run in the background");
 assert.equal(codexNotifications[0].threadId, "019e-auto-thread");
 assert.equal(codexNotifications[0].session.id, firstSession.id);
 assert.equal(codexNotifications[0].comment.id, createNotifyPayload.comment.id);
@@ -626,6 +736,12 @@ assert.match(buildCodexCommentPrompt(codexNotifications[0]), /inline-chat CLI or
 assert.match(
   buildCodexCommentPrompt(codexNotifications[0]),
   new RegExp(`/api/comments/${createNotifyPayload.comment.id}/reply\\?repo=`),
+);
+await waitFor(
+  () => listComments(dir, { sessionId: firstSession.id })
+    .find((item) => item.id === createNotifyPayload.comment.id)
+    ?.thread.at(-1).codexNotification.status === "sent",
+  "created comment Codex notification should be recorded as sent",
 );
 const notifiedComment = listComments(dir, { sessionId: firstSession.id }).find((item) => item.id === createNotifyPayload.comment.id);
 assert.equal(notifiedComment.thread.at(-1).codexNotification.status, "sent");
@@ -638,7 +754,8 @@ const replyNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/co
 const replyNotifyPayload = await replyNotifyResponse.json();
 assert.equal(replyNotifyResponse.ok, true);
 assert.equal(replyNotifyPayload.codexNotification.ok, true);
-assert.equal(codexNotifications.length, 2);
+assert.equal(replyNotifyPayload.codexNotification.status, "queued");
+await waitFor(() => codexNotifications.length === 2, "reply Codex notification should run in the background");
 assert.equal(codexNotifications[1].threadId, "019e-auto-thread");
 assert.equal(codexNotifications[1].session.id, firstSession.id);
 assert.equal(codexNotifications[1].comment.id, firstSessionComment.id);
@@ -650,7 +767,8 @@ const retryNotifyResponse = await fetch(`http://127.0.0.1:${address.port}/api/co
 const retryNotifyPayload = await retryNotifyResponse.json();
 assert.equal(retryNotifyResponse.ok, true);
 assert.equal(retryNotifyPayload.codexNotification.ok, true);
-assert.equal(codexNotifications.length, 3);
+assert.equal(retryNotifyPayload.codexNotification.status, "queued");
+await waitFor(() => codexNotifications.length === 3, "retry Codex notification should run in the background");
 const deleteSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/sessions/${encodeURIComponent(secondSession.id)}?repo=${encodeURIComponent(dir)}`, {
   method: "DELETE",
 });

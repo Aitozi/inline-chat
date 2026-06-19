@@ -106,21 +106,49 @@ class CodexAppServerNotifier {
     this.queue = Promise.resolve();
   }
 
-  notifyCommentReply({ threadId, repoRoot, session, comment, replyBaseUrl, onThreadStarted }) {
+  notifyCommentReply({
+    threadId,
+    repoRoot,
+    session,
+    comment,
+    replyBaseUrl,
+    onThreadStarted,
+    shouldStart,
+    waitUntilComplete,
+  }) {
     const prompt = buildCodexCommentPrompt({ repoRoot, session, comment, replyBaseUrl });
-    return this.enqueue(async () => {
-      await this.ensureInitialized();
-      const activeThreadId = await this.resolveThreadId({ threadId, repoRoot, onThreadStarted });
-      const result = await this.request("turn/start", {
-        threadId: activeThreadId,
-        cwd: repoRoot,
-        input: [{ type: "text", text: prompt }],
-      });
-      return {
-        ok: true,
-        threadId: activeThreadId,
-        turnId: result?.turn?.id ?? result?.turnId ?? null,
-      };
+    return this.enqueueNotification(async ({ resolve, reject }) => {
+      let notification = null;
+      try {
+        if (shouldStart && !await shouldStart()) {
+          notification = { ok: false, skipped: true };
+          resolve(notification);
+          return;
+        }
+        await this.ensureInitialized();
+        const activeThreadId = await this.resolveThreadId({ threadId, repoRoot, onThreadStarted });
+        const result = await this.request("turn/start", {
+          threadId: activeThreadId,
+          cwd: repoRoot,
+          input: [{ type: "text", text: prompt }],
+        });
+        notification = {
+          ok: true,
+          threadId: activeThreadId,
+          turnId: result?.turn?.id ?? result?.turnId ?? null,
+        };
+        resolve(notification);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+
+      if (!notification?.ok || !waitUntilComplete) return;
+      try {
+        await waitUntilComplete(notification);
+      } catch (error) {
+        this.log(`[inline-chat] Codex notification completion wait failed: ${error.message}`);
+      }
     });
   }
 
@@ -162,6 +190,21 @@ class CodexAppServerNotifier {
     const run = this.queue.then(task, task);
     this.queue = run.catch(() => {});
     return run;
+  }
+
+  enqueueNotification(task) {
+    let resolveResult;
+    let rejectResult;
+    const result = new Promise((resolve, reject) => {
+      resolveResult = resolve;
+      rejectResult = reject;
+    });
+    const run = this.queue.then(
+      () => task({ resolve: resolveResult, reject: rejectResult }),
+      () => task({ resolve: resolveResult, reject: rejectResult }),
+    );
+    this.queue = run.catch(() => {});
+    return result;
   }
 
   async ensureInitialized() {
