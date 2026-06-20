@@ -96,7 +96,10 @@ const appScript = fs.readFileSync(path.resolve("public/app.js"), "utf8");
 const appHtml = fs.readFileSync(path.resolve("public/index.html"), "utf8");
 const appStyles = fs.readFileSync(path.resolve("public/styles.css"), "utf8");
 const serverScript = fs.readFileSync(path.resolve("server/index.js"), "utf8");
+const nativeInfoPlist = fs.readFileSync(path.resolve("macos/Resources/Info.plist"), "utf8");
 assert.equal(fs.existsSync(path.resolve("public/rust-file-icon.png")), true);
+assert.equal(fs.existsSync(path.resolve("build/icon.icns")), true);
+assert.match(nativeInfoPlist, /CFBundleIconFile/);
 assert.match(appScript, /rust-file-icon\.png/);
 assert.match(appScript, /label: "Hide unmodified lines"/);
 assert.doesNotMatch(appScript, /function renderExpandedFold[\s\S]*label: `\$\{count\} unmodified/);
@@ -129,12 +132,17 @@ assert.doesNotMatch(appHtml, /codexThreadForm|Codex Thread|Bind/);
 assert.match(appScript, /handleCodeFindShortcut/);
 assert.match(appScript, /renderCodeSearchMarks/);
 assert.match(appScript, /findCodeButton/);
-const preloadScript = fs.readFileSync(path.resolve("electron/preload.cjs"), "utf8");
-assert.match(preloadScript, /onFindCode/);
+const nativeAppScript = fs.readFileSync(path.resolve("macos/Sources/App.swift"), "utf8");
+assert.match(nativeAppScript, /WKWebView/);
+assert.match(nativeAppScript, /import AppKit/);
+assert.match(nativeAppScript, /chooseRepository/);
+assert.match(nativeAppScript, /onFindCode/);
+assert.match(nativeAppScript, /app-server/);
 const helpOutput = execFileSync(process.execPath, [
   path.resolve("bin/inline-chat.js"),
   "help",
 ], { encoding: "utf8" });
+assert.match(helpOutput, /inline-chat app-server/);
 assert.match(helpOutput, /inline-chat service start/);
 assert.match(helpOutput, /inline-chat service status/);
 fs.writeFileSync(

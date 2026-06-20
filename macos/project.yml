@@ -1,0 +1,32 @@
+# XcodeGen spec for the native macOS shell. The shell is Swift + AppKit +
+# WKWebView: it starts the existing Node runtime on a private localhost port,
+# then loads the current inline-chat UI without Electron.
+name: inline-chat
+options:
+  bundleIdPrefix: local
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  inline-chat:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+      - path: Resources
+        excludes: ["Info.plist", "InlineChat.entitlements"]
+    info:
+      path: Resources/Info.plist
+    entitlements:
+      path: Resources/InlineChat.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.inline-chat
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -17,6 +17,21 @@ Local pre-commit code review surface for Codex workflows.
 - Outdated comment marking when the original target or line anchor no longer
   matches the current diff.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  CLI["CLI\nbin/inline-chat.js"] --> Server["Node server\nserver/index.js"]
+  SwiftApp["Native macOS app\nSwift + AppKit + WKWebView"] --> AppServer["Private app-server\nnode bin/inline-chat.js app-server"]
+  AppServer --> Server
+  Server --> WebUI["Review UI\npublic/index.html + public/app.js"]
+  SwiftApp --> WebUI
+  WebUI --> CommentAPI["Comment/session APIs"]
+  CommentAPI --> Store["Git-local storage\n.git/inline-chat/"]
+  CommentAPI --> Git["Git diff/file access\nsrc/git.js"]
+  CommentAPI --> Codex["Codex notifier\nsrc/codex-notifier.js"]
+```
+
 ## Run
 
 ```bash
@@ -43,11 +58,11 @@ If `serve` finds an existing inline-chat service on the requested port, it
 prints the repo-specific review URL for that shared service instead of starting
 a second process.
 
-## macOS app
+## Native macOS app
 
-inline-chat can also run as a local macOS desktop app. The Electron shell starts
-the same Node server on a private localhost port and opens the existing review
-UI in a native window.
+inline-chat can also run as a local native macOS desktop app. The Swift/AppKit
+shell starts the same Node server on a private localhost port and opens the
+existing review UI in a `WKWebView`; no Electron runtime is used.
 
 ```bash
 npm run app
@@ -66,9 +81,17 @@ To build an unsigned local `.app` directory:
 npm run app:pack
 ```
 
-The packaged app is written under `dist/`. The app stores review sessions and
-comments in the selected repository's `.git/inline-chat/` directory, the same as
-the CLI and browser service.
+The packaged app is written under `dist/mac-<arch>/inline-chat.app`. The native
+shell bundles the JavaScript runtime files under
+`Contents/Resources/InlineChat/`; if `node_modules` exists locally, runtime
+dependencies are copied too. The app stores review sessions and comments in the
+selected repository's `.git/inline-chat/` directory, the same as the CLI and
+browser service.
+
+The native shell source lives in `macos/Sources/App.swift`. A Burrow-style
+`macos/project.yml` is included for XcodeGen users, but the default
+`npm run app:pack` path builds with `swiftc` directly so local packaging does not
+require XcodeGen.
 
 ## CLI
 

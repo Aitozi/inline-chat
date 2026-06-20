@@ -22,6 +22,7 @@ function printUsage() {
   console.log(`inline-chat
 
 Usage:
+  inline-chat app-server [--repo .]
   inline-chat serve [--port 48000] [--repo .]
   inline-chat service start [--port 48000] [--repo .]
   inline-chat service restart [--port 48000] [--repo .]
@@ -351,6 +352,26 @@ async function main() {
 
   if (hasFlag(args, "--help") || command === "help") {
     printUsage();
+    return;
+  }
+
+  if (command === "app-server") {
+    const repoRoot = resolveRepoRoot(readFlag(args, "--repo", process.env.HOME ?? "."));
+    const server = await startServer({ repoRoot, port: 0 });
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Unable to resolve inline-chat app server address.");
+    }
+    console.log(JSON.stringify({
+      event: "ready",
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      repoRoot,
+    }));
+    await new Promise((resolve) => {
+      const close = () => server.close(resolve);
+      process.once("SIGINT", close);
+      process.once("SIGTERM", close);
+    });
     return;
   }
 

@@ -5,13 +5,12 @@
   "author": "inline-chat contributors",
   "private": true,
   "type": "module",
-  "main": "electron/main.js",
   "bin": {
     "inline-chat": "./bin/inline-chat.js"
   },
   "scripts": {
-    "app": "electron .",
-    "app:pack": "electron-builder --mac dir",
+    "app": "macos/scripts/run-native-app.sh",
+    "app:pack": "macos/scripts/build-native-app.sh",
     "start": "node ./bin/inline-chat.js serve",
     "cli": "node ./bin/inline-chat.js",
     "service:start": "node ./bin/inline-chat.js service start",
@@ -23,34 +22,8 @@
   "engines": {
     "node": ">=20"
   },
-  "build": {
-    "appId": "local.inline-chat",
-    "productName": "inline-chat",
-    "files": [
-      "bin/**/*",
-      "electron/**/*",
-      "public/**/*",
-      "server/**/*",
-      "src/**/*",
-      "package.json"
-    ],
-    "mac": {
-      "category": "public.app-category.developer-tools",
-      "icon": "build/icon.icns",
-      "target": [
-        "dir"
-      ]
-    },
-    "asarUnpack": [
-      "node_modules/@napi-rs/canvas/**/*"
-    ]
-  },
   "dependencies": {
     "@napi-rs/canvas": "^1.0.0",
     "pngjs": "^7.0.0"
-  },
-  "devDependencies": {
-    "electron": "^37.2.6",
-    "electron-builder": "^26.0.12"
   }
 }
