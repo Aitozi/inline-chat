@@ -1,9 +1,5 @@
 const pageParams = new URLSearchParams(window.location.search);
-const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
-const appMode = pageParams.get("tool") === "paper" || pathname === "/paper" || pathname === "/paper.html"
-  ? "paper"
-  : "review";
-const appName = appMode === "paper" ? "inline-paper" : "inline-chat";
+const appName = "inline-chat";
 const repoParam = pageParams.get("repo") ?? "";
 const sessionParam = pageParams.get("session") ?? "";
 const storagePrefix = `${appName}.${repoParam || "default"}.review`;
@@ -12,11 +8,9 @@ const MESSAGE_COLLAPSE_CHAR_THRESHOLD = 420;
 const MESSAGE_COLLAPSE_LINE_THRESHOLD = 8;
 const CODEX_REPLY_POLL_INTERVAL_MS = 5000;
 const CODEX_REPLY_POLL_WINDOW_MS = 120000;
-let pdfJsBrowserModule = null;
 let activeFileScrollFrame = null;
 
 const state = {
-  appMode,
   repoParam,
   sessionParam,
   repo: null,
@@ -54,8 +48,6 @@ const state = {
   fileTextCache: new Map(),
   branchSearchToken: 0,
   branchSearchTimer: null,
-  paperImporting: false,
-  pdfRenderToken: 0,
   codexReplyPollTimer: null,
   codexReplyPollDeadline: 0,
 };
@@ -71,14 +63,8 @@ const elements = {
   repoSummary: document.querySelector("#repoSummary"),
   repoSummaryPath: document.querySelector("#repoSummaryPath"),
   changeRepoButton: document.querySelector("#changeRepoButton"),
-  modeSwitchLink: document.querySelector("#modeSwitchLink"),
   sessionPicker: document.querySelector("#sessionPicker"),
   sessionList: document.querySelector("#sessionList"),
-  paperImportForm: document.querySelector("#paperImportForm"),
-  paperFileInput: document.querySelector("#paperFileInput"),
-  paperExtractImagesInput: document.querySelector("#paperExtractImagesInput"),
-  importPaperButton: document.querySelector("#importPaperButton"),
-  paperImportStatus: document.querySelector("#paperImportStatus"),
   newSessionButton: document.querySelector("#newSessionButton"),
   newSessionControls: document.querySelector("#newSessionControls"),
   createSessionButton: document.querySelector("#createSessionButton"),
@@ -122,7 +108,7 @@ const elements = {
   commentFormTemplate: document.querySelector("#commentFormTemplate"),
 };
 
-renderAppModeChrome();
+renderAppChrome();
 renderDesktopChrome();
 
 if (!state.repoParam) {
@@ -149,7 +135,6 @@ async function showSessionPicker() {
   elements.repoForm.hidden = true;
   elements.repoSummary.hidden = false;
   elements.sessionPicker.hidden = false;
-  elements.paperImportForm.hidden = state.appMode !== "paper";
   elements.repoInput.value = state.repoParam;
   elements.repoSummaryPath.textContent = state.repoParam;
   elements.repoSummaryPath.title = state.repoParam;
@@ -164,46 +149,20 @@ async function startReview() {
   elements.appShell.hidden = false;
   if (state.sessionParam) {
     const payload = await getJson(`/api/sessions/${encodeURIComponent(state.sessionParam)}`);
-    if (redirectToSessionMode(payload.session)) return;
     state.currentSession = payload.session;
     state.review = reviewStateFromTarget(payload.session.reviewTarget);
   }
   await refresh({ triggerCodex: true });
 }
 
-function redirectToSessionMode(session) {
-  const expectedMode = session.reviewTarget?.mode === "paper" ? "paper" : "review";
-  if (expectedMode === state.appMode) return false;
-  const url = new URL(window.location.href);
-  url.pathname = expectedMode === "paper" ? "/paper" : "/";
-  window.location.replace(url.toString());
-  return true;
-}
-
-function renderAppModeChrome() {
-  document.body.dataset.appMode = state.appMode;
+function renderAppChrome() {
   document.title = appName;
   for (const label of document.querySelectorAll(".brand-title span")) {
     label.textContent = appName;
   }
   const launcherCopy = document.querySelector(".launcher-header p");
   if (launcherCopy) {
-    launcherCopy.textContent = state.appMode === "paper"
-      ? "Open a local repository for paper reading sessions."
-      : "Open a local git repository for code review.";
-  }
-  const sessionTitle = document.querySelector(".session-picker-header h2");
-  if (sessionTitle) {
-    sessionTitle.textContent = state.appMode === "paper" ? "Paper sessions" : "Review sessions";
-  }
-  if (elements.modeSwitchLink) {
-    const targetMode = state.appMode === "paper" ? "review" : "paper";
-    const url = new URL(window.location.href);
-    url.pathname = targetMode === "paper" ? "/paper" : "/";
-    url.searchParams.delete("session");
-    url.searchParams.delete("tool");
-    elements.modeSwitchLink.href = url.toString();
-    elements.modeSwitchLink.textContent = targetMode === "paper" ? "Open paper reader" : "Open code review";
+    launcherCopy.textContent = "Open a local git repository for code review.";
   }
 }
 
@@ -219,7 +178,7 @@ function renderDesktopChrome() {
 }
 
 function entryPath() {
-  return state.appMode === "paper" ? "/paper" : "/";
+  return "/";
 }
 
 async function openRepository(repoPath) {
@@ -286,9 +245,7 @@ function renderSessionPicker() {
   elements.sessionList.replaceChildren();
   const sessions = visibleSessions();
   if (sessions.length === 0) {
-    elements.sessionList.append(el("div", { className: "session-empty" }, state.appMode === "paper"
-      ? "No paper sessions yet. Import a PDF to start."
-      : "No review sessions yet."));
+    elements.sessionList.append(el("div", { className: "session-empty" }, "No review sessions yet."));
     return;
   }
   for (const session of sessions) {
@@ -297,10 +254,7 @@ function renderSessionPicker() {
 }
 
 function visibleSessions() {
-  return state.sessions.filter((session) => {
-    const isPaper = session.reviewTarget?.mode === "paper";
-    return state.appMode === "paper" ? isPaper : !isPaper;
-  });
+  return state.sessions.filter((session) => ["working", "base", "commit"].includes(session.reviewTarget?.mode));
 }
 
 function renderNewSessionControls() {
@@ -320,11 +274,6 @@ function renderNewSessionControls() {
 }
 
 function setNewSessionControlsExpanded(expanded) {
-  if (state.appMode === "paper") {
-    elements.newSessionControls.hidden = true;
-    elements.newSessionButton.hidden = true;
-    return;
-  }
   elements.newSessionControls.hidden = !expanded;
   elements.newSessionButton.hidden = expanded;
   if (expanded) renderNewSessionControls();
@@ -384,12 +333,10 @@ function reviewStateFromTarget(target) {
     mode: target.mode ?? "working",
     base: target.base ?? "",
     commit: target.commitSha ?? target.commit ?? "",
-    paperId: target.paperId ?? "",
   };
 }
 
 function formatReviewTarget(target) {
-  if (target.mode === "paper") return `Paper ${target.title || shortSha(target.paperId)}`;
   if (target.mode === "base") {
     const baseCommit = target.baseCommit ? ` (base ${shortSha(target.baseCommit)})` : "";
     return `Against ${target.base || "base"}${baseCommit}`;
@@ -399,12 +346,6 @@ function formatReviewTarget(target) {
 }
 
 function formatBaseCommitSummary(session) {
-  if (session.reviewTarget?.mode === "paper") {
-    const parts = [];
-    if (session.summary?.pageCount) parts.push(`${session.summary.pageCount} pages`);
-    if (session.summary?.imageCount) parts.push(`${session.summary.imageCount} images`);
-    return parts.join(" · ");
-  }
   if (session.reviewTarget?.mode !== "base" || !session.baseCommitSummary?.subject) return "";
   return `Base commit: ${session.baseCommitSummary.shortSha} ${session.baseCommitSummary.subject}`;
 }
@@ -415,12 +356,6 @@ function shortSha(value) {
 
 elements.newSessionButton.addEventListener("click", async () => {
   setNewSessionControlsExpanded(true);
-});
-elements.paperImportForm.addEventListener("submit", importPaperPdf);
-elements.paperFileInput.addEventListener("change", () => {
-  const file = elements.paperFileInput.files?.[0];
-  if (file) setPaperImportStatus(`Selected ${file.name}`);
-  else clearPaperImportStatus();
 });
 elements.cancelNewSessionButton.addEventListener("click", () => {
   setNewSessionControlsExpanded(false);
@@ -447,70 +382,6 @@ elements.changeRepoButton.addEventListener("click", () => {
 function showRepoError(message) {
   elements.repoFormError.textContent = message;
   elements.repoFormError.hidden = false;
-}
-
-async function importPaperPdf(event) {
-  event.preventDefault();
-  if (state.paperImporting) return;
-  const file = elements.paperFileInput.files?.[0];
-  if (!file) {
-    setPaperImportStatus("Choose a PDF first.", true);
-    return;
-  }
-  if (file.type && file.type !== "application/pdf") {
-    setPaperImportStatus("The selected file is not a PDF.", true);
-    return;
-  }
-
-  state.paperImporting = true;
-  elements.importPaperButton.disabled = true;
-  elements.importPaperButton.textContent = "Parsing...";
-  elements.paperImportForm.setAttribute("aria-busy", "true");
-  setPaperImportStatus(`Reading ${file.name}...`);
-  try {
-    const dataBase64 = await fileToBase64(file);
-    const extractImages = elements.paperExtractImagesInput.checked;
-    setPaperImportStatus(extractImages
-      ? `Parsing ${file.name} and extracting images. This can take a while for image-heavy PDFs...`
-      : `Parsing ${file.name} into Markdown...`);
-    const payload = await postJson("/api/papers/import", {
-      fileName: file.name,
-      dataBase64,
-      extractImages,
-    });
-    setPaperImportStatus(`Imported ${payload.paper.pageCount} pages.`);
-    openSession(payload.session.id);
-  } catch (error) {
-    setPaperImportStatus(error.message, true);
-  } finally {
-    state.paperImporting = false;
-    elements.importPaperButton.disabled = false;
-    elements.importPaperButton.textContent = "Import";
-    elements.paperImportForm.removeAttribute("aria-busy");
-  }
-}
-
-function setPaperImportStatus(message, isError = false) {
-  elements.paperImportStatus.hidden = false;
-  elements.paperImportStatus.textContent = message;
-  elements.paperImportStatus.classList.toggle("is-error", isError);
-}
-
-function clearPaperImportStatus() {
-  elements.paperImportStatus.hidden = true;
-  elements.paperImportStatus.textContent = "";
-  elements.paperImportStatus.classList.remove("is-error");
-}
-
-async function fileToBase64(file) {
-  const buffer = await file.arrayBuffer();
-  let binary = "";
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-  }
-  return btoa(binary);
 }
 
 elements.refreshButton.addEventListener("click", () => refresh({ triggerCodex: true }));
@@ -739,13 +610,13 @@ function visibleCodeFindLines() {
   const lines = [];
   for (const file of state.diffFiles) {
     let searchLineIndex = 0;
-    if (file.kind !== "paper" && shouldCollapseDiffFile(file)) continue;
+    if (shouldCollapseDiffFile(file)) continue;
     for (const hunk of file.hunks) {
       for (const line of hunk.lines) {
         lines.push({
           key: codeFindLineKey(file.path, searchLineIndex),
           filePath: file.path,
-          text: file.kind === "paper" ? paperSearchText(line.content) : line.content,
+          text: line.content,
         });
         searchLineIndex += 1;
       }
@@ -823,7 +694,6 @@ function reviewParams() {
   const params = new URLSearchParams({ mode: state.review.mode });
   if (state.review.mode === "base" && state.review.base) params.set("base", state.review.base);
   if (state.review.mode === "commit" && state.review.commit) params.set("commit", state.review.commit);
-  if (state.review.mode === "paper" && state.review.paperId) params.set("paper", state.review.paperId);
   return params.toString();
 }
 
@@ -861,17 +731,6 @@ function setCommentsCollapsed(collapsed) {
 }
 
 function renderRepo() {
-  if (state.currentReviewTarget?.mode === "paper") {
-    const paper = state.diffFiles.find((file) => file.kind === "paper")?.paper;
-    elements.repoMeta.replaceChildren(
-      el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
-      paper ? el("span", { className: "commit-summary" },
-        el("span", { className: "commit-label" }, "Paper"),
-        el("span", { className: "commit-subject" }, `${paper.pageCount} pages · ${paper.imageCount} images`),
-      ) : undefined,
-    );
-    return;
-  }
   const totals = diffTotals();
   elements.repoMeta.replaceChildren(
     el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
@@ -911,11 +770,9 @@ function diffTotals() {
 }
 
 function renderReviewControls() {
-  const isPaper = state.review.mode === "paper";
-  elements.reviewMode.closest(".control").hidden = isPaper;
-  if (!isPaper) elements.reviewMode.value = state.review.mode;
-  elements.baseControl.hidden = isPaper || state.review.mode !== "base";
-  elements.commitControl.hidden = isPaper || state.review.mode !== "commit";
+  elements.reviewMode.value = state.review.mode;
+  elements.baseControl.hidden = state.review.mode !== "base";
+  elements.commitControl.hidden = state.review.mode !== "commit";
   elements.baseRef.value = state.review.base;
   hideBaseResults();
   const commitOptions = state.refs.commits.map((commit) => el(
@@ -1058,7 +915,6 @@ function filteredDiffFiles() {
 }
 
 function emptyFilesMessage() {
-  if (state.review.mode === "paper") return "No parsed paper content.";
   if (state.review.mode === "base") return "No changed files for this base.";
   if (state.review.mode === "commit") return "No files in this commit.";
   return "No working tree changes.";
@@ -1214,7 +1070,6 @@ function renderDiff() {
 }
 
 function reviewTitle() {
-  if (state.review.mode === "paper") return state.currentReviewTarget?.title || "Paper reading";
   if (state.review.mode === "base") return `Changes against ${state.review.base}`;
   if (state.review.mode === "commit") {
     const commit = state.refs.commits.find((item) => item.sha === state.review.commit);
@@ -1224,8 +1079,6 @@ function reviewTitle() {
 }
 
 function renderDiffFile(file) {
-  if (file.kind === "paper") return renderPaperFile(file);
-
   const isActive = file.path === state.activeFile;
   const isReviewed = state.reviewedFiles.has(file.path);
   const isCollapsed = shouldCollapseDiffFile(file);
@@ -1303,263 +1156,6 @@ function renderDiffFile(file) {
   if (trailingGap > 0) body.append(renderFoldRow(file, previousOldLine + 1, previousNewLine + 1, trailingGap));
   card.append(body);
   return card;
-}
-
-function renderPaperFile(file) {
-  const isActive = file.path === state.activeFile;
-  const card = el("section", {
-    className: `diff-file paper-file${isActive ? " is-active" : ""}`,
-    id: fileAnchor(file.path),
-    "data-file-path": file.path,
-  });
-  const paper = file.paper ?? {};
-  card.append(el(
-    "div",
-    { className: "diff-file-header paper-file-header" },
-    el("span", { className: "diff-file-path" }, paper.title || file.path),
-    el("span", { className: "diff-file-stats" }, `${paper.pageCount ?? 0} pages · ${paper.imageCount ?? 0} images`),
-  ));
-
-  const viewer = el("div", { className: "paper-pdf-viewer" },
-    el("div", { className: "paper-pdf-status" }, "Loading original PDF..."),
-  );
-  card.append(viewer);
-  renderPdfDocument(file, viewer);
-
-  const body = el("div", { className: "paper-body paper-markdown-fallback" });
-  let searchLineIndex = 0;
-  for (const hunk of file.hunks) {
-    for (const line of hunk.lines) {
-      body.append(renderPaperLine(file, line, {
-        interactive: false,
-        searchKey: codeFindLineKey(file.path, searchLineIndex),
-      }));
-      searchLineIndex += 1;
-    }
-  }
-  card.append(el("details", { className: "paper-markdown-details" },
-    el("summary", {}, "Extracted Markdown"),
-    body,
-  ));
-  return card;
-}
-
-async function renderPdfDocument(file, viewer) {
-  const paper = file.paper ?? {};
-  const token = ++state.pdfRenderToken;
-  try {
-    const pdfjs = await loadPdfJsBrowser();
-    if (token !== state.pdfRenderToken) return;
-    const task = pdfjs.getDocument({
-      url: paperAssetUrl(paper.id, paper.sourceFile || "source.pdf"),
-      withCredentials: false,
-    });
-    const pdf = await task.promise;
-    if (token !== state.pdfRenderToken) return;
-
-    const pages = el("div", { className: "pdf-pages" });
-    viewer.replaceChildren(pages);
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-      const pageShell = renderPdfPageShell(file, pageNumber);
-      pages.append(pageShell);
-      const page = await pdf.getPage(pageNumber);
-      const viewport = page.getViewport({ scale: pdfPageScale(page) });
-      const canvas = pageShell.querySelector("canvas");
-      const context = canvas.getContext("2d");
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      await page.render({ canvasContext: context, viewport }).promise;
-    }
-  } catch (error) {
-    viewer.replaceChildren(el("div", { className: "paper-pdf-status is-error" }, `Could not render PDF: ${error.message}`));
-  }
-}
-
-function renderPdfPageShell(file, pageNumber) {
-  const line = {
-    type: "context",
-    oldLine: pageNumber,
-    newLine: pageNumber,
-    content: `PDF page ${pageNumber}`,
-    pdfPage: pageNumber,
-  };
-  const comments = commentsForLine(file.path, pageNumber);
-  const canvas = el("canvas", { className: "pdf-canvas", "aria-label": `PDF page ${pageNumber}` });
-  canvas.addEventListener("click", (event) => {
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    openInlineForm(file, {
-      ...line,
-      pdfPoint: {
-        x: Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)),
-        y: Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100)),
-      },
-    });
-  });
-  const markers = comments
-    .map((comment) => ({ comment, point: pdfCommentPoint(comment) }))
-    .filter((item) => item.point);
-  const overlay = el("div", { className: "pdf-page-overlay", "aria-hidden": markers.length ? undefined : "true" });
-  for (const { comment, point } of markers) {
-    const marker = el("button", {
-      className: `pdf-comment-marker${comment.status === "resolved" ? " is-resolved" : ""}`,
-      type: "button",
-      style: `left: ${point.x}%; top: ${point.y}%;`,
-      title: comment.thread?.[0]?.body ?? "PDF comment",
-    }, "");
-    marker.addEventListener("click", (event) => {
-      event.stopPropagation();
-      state.activeCommentId = comment.id;
-      scrollToCommentCard(comment.id);
-      renderCommentsPanel();
-    });
-    overlay.append(marker);
-  }
-  const shell = el("section", {
-    className: `pdf-page${comments.length ? " has-comment" : ""}`,
-    id: lineAnchor(file.path, pageNumber),
-    "data-file-path": file.path,
-    "data-line-number": String(pageNumber),
-    "data-page": String(pageNumber),
-  });
-  shell.append(
-    el("div", { className: "pdf-page-toolbar" },
-      lineCommentButton(file, line),
-      el("span", {}, `Page ${pageNumber}`),
-    ),
-    el("div", { className: "pdf-page-frame" }, canvas, overlay),
-  );
-  if (comments.length > 0) {
-    const inlineContainer = el("div", { className: "line-comments pdf-comments" });
-    for (const comment of comments) {
-      inlineContainer.append(renderCommentCard(comment));
-    }
-    shell.append(inlineContainer);
-  }
-  return shell;
-}
-
-function pdfCommentPoint(comment) {
-  const match = String(comment.selectedText ?? "").match(/PDF page \d+ @ ([\d.]+)%, ([\d.]+)%/);
-  if (!match) return null;
-  const x = Number(match[1]);
-  const y = Number(match[2]);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return { x, y };
-}
-
-async function loadPdfJsBrowser() {
-  if (pdfJsBrowserModule) return pdfJsBrowserModule;
-  pdfJsBrowserModule = await import("/vendor/pdfjs/pdf.mjs");
-  pdfJsBrowserModule.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.mjs";
-  return pdfJsBrowserModule;
-}
-
-function pdfPageScale(page) {
-  const viewport = page.getViewport({ scale: 1 });
-  const available = Math.max(520, Math.min(980, elements.editor.clientWidth - 96));
-  return Math.max(0.85, Math.min(1.7, available / viewport.width));
-}
-
-function renderPaperLine(file, line, options = {}) {
-  const comments = line.newLine ? commentsForLine(file.path, line.newLine) : [];
-  const row = el("div", {
-    className: `paper-line${options.interactive === false ? " is-static" : ""}${comments.length ? " has-comment" : ""}${line.content.trim() ? "" : " is-blank"}`,
-    id: options.interactive === false ? undefined : line.newLine ? lineAnchor(file.path, line.newLine) : undefined,
-    "data-code-find-key": options.searchKey,
-    "data-file-path": options.interactive === false || !line.newLine ? undefined : file.path,
-    "data-line-number": options.interactive === false || !line.newLine ? undefined : String(line.newLine),
-  });
-  row.append(
-    options.interactive === false
-      ? undefined
-      : line.newLine ? lineCommentButton(file, line) : el("div", { className: "line-comment-spacer" }, ""),
-    renderPaperMarkdownLine(file, line.content, options.searchKey),
-  );
-  if (options.interactive !== false && comments.length > 0) {
-    const inlineContainer = el("div", { className: "line-comments paper-comments" });
-    for (const comment of comments) {
-      inlineContainer.append(renderCommentCard(comment));
-    }
-    row.append(inlineContainer);
-  }
-  return row;
-}
-
-function renderPaperMarkdownLine(file, content, searchKey) {
-  const text = content.trim();
-  if (!text) return el("div", { className: "paper-text paper-spacer" }, "");
-  const image = text.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
-  if (image) {
-    return el("figure", { className: "paper-image" },
-      el("img", { src: paperAssetUrl(file.paper?.id, image[2]), alt: image[1] || "Paper image" }),
-      image[1] ? el("figcaption", {}, image[1]) : undefined,
-    );
-  }
-  const heading = text.match(/^(#{1,6})\s+(.+)$/);
-  if (heading) {
-    const level = Math.min(6, heading[1].length + 1);
-    const headingNode = el(`h${level}`, { className: "paper-heading" }, renderPaperInline(heading[2], file.paper?.id));
-    renderCodeSearchMarks(headingNode, searchKey);
-    return headingNode;
-  }
-  if (text.startsWith(">")) {
-    const quoteNode = el("blockquote", { className: "paper-quote" }, renderPaperInline(text.replace(/^>\s?/, ""), file.paper?.id));
-    renderCodeSearchMarks(quoteNode, searchKey);
-    return quoteNode;
-  }
-  const listItem = text.match(/^[-*]\s+(.+)$/);
-  if (listItem) {
-    const listNode = el("div", { className: "paper-list-item" }, renderPaperInline(listItem[1], file.paper?.id));
-    renderCodeSearchMarks(listNode, searchKey);
-    return listNode;
-  }
-  const paragraphNode = el("p", { className: "paper-text" }, renderPaperInline(text, file.paper?.id));
-  renderCodeSearchMarks(paragraphNode, searchKey);
-  return paragraphNode;
-}
-
-function paperSearchText(content) {
-  const text = content.trim();
-  if (!text) return "";
-  const image = text.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
-  if (image) return image[1] || "";
-  const heading = text.match(/^(#{1,6})\s+(.+)$/);
-  if (heading) return paperInlineSearchText(heading[2]);
-  if (text.startsWith(">")) return paperInlineSearchText(text.replace(/^>\s?/, ""));
-  const listItem = text.match(/^[-*]\s+(.+)$/);
-  if (listItem) return paperInlineSearchText(listItem[1]);
-  return paperInlineSearchText(text);
-}
-
-function paperInlineSearchText(text) {
-  return text.replace(/`([^`]+)`|\[([^\]]+)\]\([^)]+\)/g, (_match, code, label) => code ?? label ?? "");
-}
-
-function renderPaperInline(text, paperId) {
-  const fragment = document.createDocumentFragment();
-  const pattern = /(`([^`]+)`)|(\[([^\]]+)\]\(([^)]+)\))/g;
-  let lastIndex = 0;
-  let match;
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) fragment.append(text.slice(lastIndex, match.index));
-    if (match[2]) {
-      fragment.append(el("code", {}, match[2]));
-    } else {
-      fragment.append(el("a", { href: paperAssetUrl(paperId, match[5]), target: "_blank", rel: "noreferrer" }, match[4]));
-    }
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < text.length) fragment.append(text.slice(lastIndex));
-  return fragment;
-}
-
-function paperAssetUrl(paperId, assetPath) {
-  if (!paperId || !assetPath) return assetPath;
-  if (/^[a-z]+:\/\//i.test(assetPath)) return assetPath;
-  const path = assetPath.replace(/^\.?\//, "");
-  const url = `/api/papers/${encodeURIComponent(paperId)}/assets/${path.split("/").map(encodeURIComponent).join("/")}`;
-  return apiUrl(url);
 }
 
 function changedLineCount(file) {
@@ -1755,11 +1351,10 @@ function lineMarker(type) {
 }
 
 function lineCommentButton(file, line) {
-  const isPaper = file.kind === "paper";
   const button = el("button", {
     className: "line-comment-button",
     type: "button",
-    title: isPaper ? `Discuss page ${line.newLine}` : `Add question or task on line ${line.newLine}`,
+    title: `Add question or task on line ${line.newLine}`,
   }, "+");
   button.addEventListener("click", () => openInlineForm(file, line));
   return button;
@@ -1775,7 +1370,7 @@ function openInlineForm(file, line) {
   if (!row) return;
   let container = row.querySelector(".line-comments");
   if (!container) {
-    container = el("div", { className: file.kind === "paper" ? "line-comments pdf-comments" : "line-comments" });
+    container = el("div", { className: "line-comments" });
     row.append(container);
   }
   const form = elements.commentFormTemplate.content.firstElementChild.cloneNode(true);
@@ -1833,8 +1428,6 @@ function renderInlineCommentsForRow(row, comments) {
 }
 
 function inlineCommentContainerClass(row) {
-  if (row.classList.contains("pdf-page")) return "line-comments pdf-comments";
-  if (row.classList.contains("paper-line")) return "line-comments paper-comments";
   return "line-comments";
 }
 
@@ -1843,11 +1436,7 @@ function setupCommentIntentControls(form) {
   const submitButton = form.querySelector('button[type="submit"]');
   const sync = () => {
     const intent = new FormData(form).get("intent") === "task" ? "task" : "question";
-    if (state.review.mode === "paper") {
-      textarea.placeholder = intent === "task" ? "Ask Codex to turn this into a reading note" : "Ask Codex about this passage";
-    } else {
-      textarea.placeholder = intent === "task" ? "Tell Codex what to change" : "Ask Codex to explain this code";
-    }
+    textarea.placeholder = intent === "task" ? "Tell Codex what to change" : "Ask Codex to explain this code";
     submitButton.textContent = intent === "task" ? "Add task" : "Add question";
   };
   for (const input of form.querySelectorAll('input[name="intent"]')) {
@@ -1857,24 +1446,6 @@ function setupCommentIntentControls(form) {
 }
 
 function buildCommentPayload(file, line, body, intent) {
-  if (file.kind === "paper" && line.pdfPage) {
-    const selectedText = line.pdfPoint
-      ? `PDF page ${line.pdfPage} @ ${line.pdfPoint.x.toFixed(1)}%, ${line.pdfPoint.y.toFixed(1)}%`
-      : `PDF page ${line.pdfPage}`;
-    return {
-      filePath: file.path,
-      sessionId: state.sessionParam || null,
-      side: "working",
-      startLine: line.pdfPage,
-      endLine: line.pdfPage,
-      selectedText,
-      contextBefore: [],
-      contextAfter: [],
-      reviewTarget: state.currentReviewTarget ?? { ...state.review },
-      intent,
-      body,
-    };
-  }
   const hunkLines = file.hunks.flatMap((hunk) => hunk.lines);
   const index = hunkLines.indexOf(line);
   return {
@@ -1912,12 +1483,6 @@ function annotateComments(currentComments, allComments) {
 function locateComment(comment) {
   const file = state.diffFiles.find((item) => item.path === comment.filePath);
   if (!file) return null;
-  if (file.kind === "paper" && comment.reviewTarget?.mode === "paper") {
-    const pageNumber = Number(comment.startLine);
-    if (Number.isFinite(pageNumber) && pageNumber >= 1 && pageNumber <= (file.paper?.pageCount ?? 0)) {
-      return { lineNumber: pageNumber };
-    }
-  }
   const lines = file.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.newLine !== null);
   const exact = lines.find((line) =>
     line.newLine === comment.startLine
@@ -2025,7 +1590,6 @@ function canRetryCodexNotification(comment) {
 }
 
 function formatCommentLocation(comment, lineNumber) {
-  if (comment.reviewTarget?.mode === "paper") return `Paper P${lineNumber}`;
   return `${comment.filePath}:${lineNumber}`;
 }
 
@@ -2363,7 +1927,6 @@ function reviewTargetMatches(target) {
   if (!target) return true;
   if (target.reviewKey && state.currentReviewTarget?.reviewKey) return target.reviewKey === state.currentReviewTarget.reviewKey;
   if (target.mode !== state.review.mode) return false;
-  if (target.mode === "paper") return target.paperId === state.review.paperId;
   if (target.mode === "base") return target.base === state.review.base;
   if (target.mode === "commit") return target.commit === state.review.commit;
   return true;

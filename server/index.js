@@ -24,21 +24,12 @@ import {
   updateReviewSession,
 } from "../src/sessions.js";
 import {
-  getPaper,
-  getPaperReviewFiles,
-  importPdfPaper,
-  paperAssetPath,
-  paperFromMarkdownPath,
-  readPaperMarkdown,
-} from "../src/papers.js";
-import {
   createCodexNotifier,
   normalizeCodexThreadId,
 } from "../src/codex-notifier.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "../public");
-const PDFJS_BUILD_DIR = path.resolve(__dirname, "../node_modules/pdfjs-dist/build");
 const defaultCodexNotifier = createCodexNotifier();
 const CODEX_RENOTIFY_AFTER_MS = 5 * 60 * 1000;
 const CODEX_REPLY_WAIT_TIMEOUT_MS = 30 * 60 * 1000;
@@ -50,7 +41,6 @@ const MIME_TYPES = {
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
-  ".pdf": "application/pdf",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -154,54 +144,6 @@ async function routeApi({
     return;
   }
 
-  if (request.method === "POST" && url.pathname === "/api/papers/import") {
-    const body = await readBody(request, { maxBytes: 80 * 1024 * 1024 });
-    const paper = await importPdfPaper(repoRoot, body);
-    const threadId = normalizeCodexThreadId(body.codex?.threadId ?? body.threadId);
-    let session = createReviewSession(repoRoot, {
-      title: paper.title,
-      reviewTarget: {
-        mode: "paper",
-        paperId: paper.id,
-        title: paper.title,
-      },
-      summary: {
-        fileName: paper.fileName,
-        pageCount: paper.pageCount,
-        imageCount: paper.imageCount,
-      },
-    });
-    if (threadId) {
-      session = updateReviewSession(repoRoot, session.id, {
-        codex: {
-          threadId,
-          source: body.codex?.source ?? body.source ?? "url",
-          attachedAt: new Date().toISOString(),
-        },
-      });
-    }
-    sendJson(response, 201, { paper, session: enrichSession(repoRoot, session) });
-    return;
-  }
-
-  const paperAssetMatch = url.pathname.match(/^\/api\/papers\/([^/]+)\/assets\/(.+)$/);
-  if (request.method === "GET" && paperAssetMatch) {
-    const fullPath = paperAssetPath(
-      repoRoot,
-      decodeURIComponent(paperAssetMatch[1]),
-      decodeURIComponent(paperAssetMatch[2]),
-    );
-    serveFile(response, fullPath);
-    return;
-  }
-
-  const paperMatch = url.pathname.match(/^\/api\/papers\/([^/]+)$/);
-  if (request.method === "GET" && paperMatch) {
-    const paper = getPaper(repoRoot, decodeURIComponent(paperMatch[1]));
-    sendJson(response, 200, { paper, markdown: readPaperMarkdown(repoRoot, paper.id) });
-    return;
-  }
-
   if (request.method === "GET" && url.pathname === "/api/sessions") {
     sendJson(response, 200, {
       sessions: listReviewSessions(repoRoot).map((session) => enrichSession(repoRoot, session)),
@@ -262,10 +204,6 @@ async function routeApi({
 
   if (request.method === "GET" && url.pathname === "/api/files") {
     const review = readReviewTarget(repoRoot, url);
-    if (review.mode === "paper") {
-      sendJson(response, 200, { files: getPaperReviewFiles(repoRoot, review).map((file) => file.path) });
-      return;
-    }
     sendJson(response, 200, { files: listRepoFiles(repoRoot, review) });
     return;
   }
@@ -274,14 +212,6 @@ async function routeApi({
     const filePath = url.searchParams.get("path");
     if (!filePath) return sendJson(response, 400, { error: "Missing path." });
     const review = readReviewTarget(repoRoot, url);
-    if (review.mode === "paper") {
-      const paperId = paperFromMarkdownPath(filePath);
-      if (!paperId || paperId !== review.paperId) {
-        return sendJson(response, 404, { error: `File not found: ${filePath}` });
-      }
-      sendJson(response, 200, { filePath, content: readPaperMarkdown(repoRoot, paperId), review });
-      return;
-    }
     const content = readTextFile(repoRoot, filePath, review);
     sendJson(response, 200, { filePath, content, review });
     return;
@@ -301,14 +231,6 @@ async function routeApi({
   if (request.method === "GET" && url.pathname === "/api/review-diff") {
     const review = readReviewTarget(repoRoot, url);
     const normalizedReview = normalizeReviewTarget(repoRoot, review);
-    if (normalizedReview.mode === "paper") {
-      sendJson(response, 200, {
-        files: getPaperReviewFiles(repoRoot, normalizedReview),
-        review: normalizedReview,
-        commits: { current: null, base: null },
-      });
-      return;
-    }
     sendJson(response, 200, {
       files: enrichReviewDiffFiles(repoRoot, getReviewDiff(repoRoot, review), normalizedReview),
       review: normalizedReview,
@@ -650,7 +572,7 @@ function refreshLiveReviewTarget(repoRoot, reviewTarget) {
 }
 
 function assertRequestedReviewMode(input = {}) {
-  if (input.mode && !["working", "base", "commit", "paper"].includes(input.mode)) {
+  if (input.mode && !["working", "base", "commit"].includes(input.mode)) {
     const error = new Error(`Unsupported review mode: ${input.mode}`);
     error.statusCode = 400;
     throw error;
@@ -699,7 +621,6 @@ function countTextLines(content) {
 }
 
 function summarizeReviewTargetTitle(repoRoot, reviewTarget) {
-  if (reviewTarget.mode === "paper") return reviewTarget.title || "Paper reading";
   try {
     const diff = getReviewDiff(repoRoot, reviewTarget);
     return summarizeDiffTitle(diff);
@@ -928,9 +849,6 @@ function fallbackReviewTargetTitle(reviewTarget) {
 }
 
 function summarizeReviewCommits(repoRoot, reviewTarget) {
-  if (reviewTarget.mode === "paper") {
-    return { current: null, base: null };
-  }
   if (reviewTarget.mode === "base") {
     return {
       current: getCommitSummary(repoRoot, reviewTarget.headCommit),
@@ -967,11 +885,7 @@ function resolveExistingRepoRoot(input) {
 }
 
 function serveStatic(response, pathname) {
-  if (pathname.startsWith("/vendor/pdfjs/")) {
-    servePdfJsVendor(response, pathname);
-    return;
-  }
-  const relative = ["/", "/paper", "/paper/"].includes(pathname)
+  const relative = pathname === "/"
     ? "index.html"
     : pathname.replace(/^\/+/, "");
   const fullPath = path.resolve(PUBLIC_DIR, relative);
@@ -988,22 +902,6 @@ function serveStatic(response, pathname) {
   }
   const extension = path.extname(fullPath);
   serveFile(response, fullPath, extension);
-}
-
-function servePdfJsVendor(response, pathname) {
-  const fileName = pathname.split("/").at(-1);
-  if (!["pdf.mjs", "pdf.worker.mjs"].includes(fileName)) {
-    response.writeHead(404);
-    response.end("Not found");
-    return;
-  }
-  const fullPath = path.join(PDFJS_BUILD_DIR, fileName);
-  if (!fs.existsSync(fullPath)) {
-    response.writeHead(404);
-    response.end("Not found");
-    return;
-  }
-  serveFile(response, fullPath, ".mjs");
 }
 
 function serveFile(response, fullPath, extension = path.extname(fullPath)) {
@@ -1041,7 +939,7 @@ async function readBody(request, options = {}) {
 
 function readReviewQuery(url) {
   const mode = url.searchParams.get("mode") ?? "working";
-  if (!["working", "base", "commit", "paper"].includes(mode)) {
+  if (!["working", "base", "commit"].includes(mode)) {
     const error = new Error(`Unsupported review mode: ${mode}`);
     error.statusCode = 400;
     throw error;
@@ -1050,6 +948,5 @@ function readReviewQuery(url) {
     mode,
     base: url.searchParams.get("base") ?? undefined,
     commit: url.searchParams.get("commit") ?? undefined,
-    paperId: url.searchParams.get("paper") ?? url.searchParams.get("paperId") ?? undefined,
   };
 }

@@ -19,7 +19,6 @@ import {
 } from "../src/comments.js";
 import { buildCodexCommentPrompt, createCodexNotifier, resolveCodexBin } from "../src/codex-notifier.js";
 import { getReviewDiff, getReviewRefs, listRepoFiles, readTextFile, searchBranches } from "../src/git.js";
-import { getPaperReviewFiles, importPdfPaper, readPaperMarkdown } from "../src/papers.js";
 import { createReviewSession, getReviewSession, listReviewSessions, migrateLegacyCommentsToSessions } from "../src/sessions.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-"));
@@ -471,13 +470,6 @@ assert.equal(repoResponse.ok, true);
 const repoPayload = await repoResponse.json();
 assert.equal(repoPayload.app, "inline-chat");
 assert.equal(fs.realpathSync(repoPayload.repoRoot), fs.realpathSync(dir));
-const paperEntryResponse = await fetch(`http://127.0.0.1:${address.port}/paper?repo=${encodeURIComponent(dir)}`);
-assert.equal(paperEntryResponse.ok, true);
-assert.match(await paperEntryResponse.text(), /id="paperImportForm"/);
-const pdfJsResponse = await fetch(`http://127.0.0.1:${address.port}/vendor/pdfjs/pdf.mjs`);
-assert.equal(pdfJsResponse.ok, true);
-assert.equal(pdfJsResponse.headers.get("content-type"), "text/javascript; charset=utf-8");
-assert.match(await pdfJsResponse.text(), /GlobalWorkerOptions/);
 const resolveResponse = await fetch(`http://127.0.0.1:${address.port}/api/resolve-repo?repo=${encodeURIComponent(otherDir)}`);
 assert.equal(resolveResponse.ok, true);
 assert.equal(fs.realpathSync((await resolveResponse.json()).repoRoot), fs.realpathSync(otherDir));
@@ -802,117 +794,6 @@ const secondMigration = migrateLegacyCommentsToSessions(dir);
 assert.equal(secondMigration.migrated, false);
 assert.equal(secondMigration.repairedSessionCount, 0);
 
-const samplePdf = `%PDF-1.4
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj
-4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
-5 0 obj << /Length 74 >> stream
-BT /F1 24 Tf 72 720 Td (Inline Talk PDF Import) Tj 0 -36 Td /F1 12 Tf (Hello paper markdown.) Tj ET
-endstream endobj
-xref
-0 6
-0000000000 65535 f 
-0000000009 00000 n 
-0000000058 00000 n 
-0000000115 00000 n 
-0000000241 00000 n 
-0000000311 00000 n 
-trailer << /Root 1 0 R /Size 6 >>
-startxref
-436
-%%EOF
-`;
-const importedPaper = await importPdfPaper(dir, {
-  fileName: "sample.pdf",
-  dataBase64: Buffer.from(samplePdf).toString("base64"),
-});
-assert.equal(importedPaper.pageCount, 1);
-assert.equal(readPaperMarkdown(dir, importedPaper.id).includes("Hello paper markdown."), true);
-assert.equal(getPaperReviewFiles(dir, normalizeReviewTarget(dir, {
-  mode: "paper",
-  paperId: importedPaper.id,
-  title: importedPaper.title,
-}))[0].kind, "paper");
-const paperImportResponse = await fetch(`http://127.0.0.1:${address.port}/api/papers/import?repo=${encodeURIComponent(dir)}`, {
-  method: "POST",
-  body: JSON.stringify({
-    fileName: "api-sample.pdf",
-    dataBase64: Buffer.from(samplePdf).toString("base64"),
-  }),
-  headers: { "content-type": "application/json" },
-});
-const paperImportPayload = await paperImportResponse.json();
-assert.equal(paperImportResponse.ok, true);
-assert.equal(paperImportPayload.session.reviewTarget.mode, "paper");
-assert.equal(paperImportPayload.paper.markdown.includes("Inline Talk PDF Import"), true);
-const imagePaper = await importPdfPaper(dir, {
-  fileName: "image.pdf",
-  dataBase64: createImagePdf().toString("base64"),
-});
-const imageMarkdown = readPaperMarkdown(dir, imagePaper.id);
-assert.equal(imagePaper.imageCount, 1);
-assert.equal(imageMarkdown.includes("![Page 1 image 1](assets/page-1-image-1.png)"), true);
-assert.equal(fs.existsSync(path.join(dir, ".git", "inline-chat", "papers", imagePaper.id, "assets", "page-1-image-1.png")), true);
-const paperDiffResponse = await fetch(`http://127.0.0.1:${address.port}/api/review-diff?repo=${encodeURIComponent(dir)}&session=${encodeURIComponent(paperImportPayload.session.id)}`);
-const paperDiffPayload = await paperDiffResponse.json();
-assert.equal(paperDiffResponse.ok, true);
-assert.equal(paperDiffPayload.files[0].kind, "paper");
-const paperCommentResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}`, {
-  method: "POST",
-  body: JSON.stringify({
-    filePath: paperDiffPayload.files[0].path,
-    startLine: 3,
-    selectedText: paperDiffPayload.files[0].hunks[0].lines[2].content,
-    sessionId: paperImportPayload.session.id,
-    reviewTarget: paperImportPayload.session.reviewTarget,
-    body: "Explain this passage.",
-    notifyCodex: false,
-  }),
-  headers: { "content-type": "application/json" },
-});
-const paperCommentPayload = await paperCommentResponse.json();
-assert.equal(paperCommentResponse.ok, true);
-assert.equal(paperCommentPayload.comment.reviewTarget.mode, "paper");
-
 await new Promise((resolve) => server.close(resolve));
 
 console.log("smoke ok");
-
-function createImagePdf() {
-  const content = Buffer.concat([
-    Buffer.from("q 16 0 0 16 72 650 cm\nBI /W 1 /H 1 /CS /RGB /BPC 8 ID\n", "binary"),
-    Buffer.from([255, 0, 0]),
-    Buffer.from("\nEI\nQ\nBT /F1 18 Tf 72 720 Td (Image PDF) Tj ET\n", "binary"),
-  ]);
-  const objects = [
-    Buffer.from("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n", "binary"),
-    Buffer.from("2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n", "binary"),
-    Buffer.from("3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n", "binary"),
-    Buffer.from("4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n", "binary"),
-    Buffer.concat([
-      Buffer.from(`5 0 obj << /Length ${content.length} >> stream\n`, "binary"),
-      content,
-      Buffer.from("endstream endobj\n", "binary"),
-    ]),
-  ];
-  let offset = Buffer.byteLength("%PDF-1.4\n", "binary");
-  const offsets = [];
-  for (const object of objects) {
-    offsets.push(offset);
-    offset += object.length;
-  }
-  const xrefOffset = offset;
-  const xref = [
-    "xref",
-    "0 6",
-    "0000000000 65535 f ",
-    ...offsets.map((item) => `${String(item).padStart(10, "0")} 00000 n `),
-  ].join("\n") + "\n";
-  const trailer = `trailer << /Root 1 0 R /Size 6 >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  return Buffer.concat([
-    Buffer.from("%PDF-1.4\n", "binary"),
-    ...objects,
-    Buffer.from(xref + trailer, "binary"),
-  ]);
-}

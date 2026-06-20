@@ -24,9 +24,7 @@ export function buildCodexCommentPrompt({ repoRoot, session, comment, replyBaseU
   const latest = comment.thread.at(-1);
   const reviewTarget = session?.reviewTarget ?? comment.reviewTarget;
   const replyApiUrl = buildReplyApiUrl({ replyBaseUrl, repoRoot, commentId: comment.id });
-  const locationLabel = reviewTarget?.mode === "paper"
-    ? `Paper: ${reviewTarget.title || reviewTarget.paperId || ""}, anchor ${comment.filePath}:${comment.currentStartLine ?? comment.startLine}`
-    : `File: ${comment.filePath}:${comment.currentStartLine ?? comment.startLine}`;
+  const locationLabel = `File: ${comment.filePath}:${comment.currentStartLine ?? comment.startLine}`;
   return [
     `Repo: ${repoRoot}`,
     `Review session: ${session?.id ?? comment.sessionId ?? ""}`,
@@ -47,9 +45,7 @@ export function buildCodexCommentPrompt({ repoRoot, session, comment, replyBaseU
       `POST ${replyApiUrl}`,
       'JSON body: {"author":"codex","notifyCodex":false,"body":"<reply body>"}',
     ].join("\n") : "Use the inline-chat CLI if it is available.",
-    reviewTarget?.mode === "paper"
-      ? "Use the imported paper markdown and nearby context. Discuss the paper; do not modify repository code unless explicitly asked."
-      : "Use the existing repository and session context. Modify code when the comment requests an action.",
+    "Use the existing repository and session context. Modify code when the comment requests an action.",
   ].join("\n");
 }
 

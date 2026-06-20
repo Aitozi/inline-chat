@@ -19,8 +19,6 @@ function initialRepoFromArgs() {
 }
 
 function initialPathFromArgs() {
-  const tool = readFlag(process.argv, "--tool");
-  if (tool === "paper" || process.argv.includes("--paper")) return "/paper";
   return "/";
 }
 
@@ -134,11 +132,6 @@ function buildMenu() {
           label: "Code Review",
           accelerator: "CmdOrCtrl+1",
           click: () => loadTool("/"),
-        },
-        {
-          label: "Paper Reader",
-          accelerator: "CmdOrCtrl+2",
-          click: () => loadTool("/paper"),
         },
         { type: "separator" },
         process.platform === "darwin" ? { role: "close" } : { role: "quit" },

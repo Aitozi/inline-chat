@@ -39,10 +39,6 @@ npm run service:stop -- --port 48000
 Use `npm start` when you want to run the service in the foreground for
 debugging.
 
-For paper reading, open `http://localhost:48000/paper?repo=<repo-root>`. The
-paper reader has a separate entry point from the code review UI while reusing
-the same local service, session store, comment threads, and Codex binding.
-
 If `serve` finds an existing inline-chat service on the requested port, it
 prints the repo-specific review URL for that shared service instead of starting
 a second process.
@@ -145,28 +141,6 @@ inline-chat supports two different local review intents:
 
 The comment store is shared by both workflows. The expected behavior is decided
 by the active agent workflow, not by the storage path alone.
-
-## Paper reading
-
-Open `/paper?repo=<repo-root>`, use `Import PDF`, and inline-paper will store the
-PDF under `.git/inline-chat/papers/<paper-id>/`, extract Markdown, and create a
-`Paper` session. The paper reader is a separate UI entry from inline-chat code
-review, but reuses the normal comment thread, status filter, session isolation,
-and Codex thread binding.
-
-PDF import defaults to text-first Markdown extraction for responsiveness. Enable
-`Extract images` when image assets should also be written and referenced from
-the generated Markdown.
-
-Imported papers keep:
-
-- `source.pdf`, linked from the generated Markdown;
-- `paper.md`, used by the reader view;
-- extracted embedded images under `assets/`, referenced from `paper.md`.
-
-The current parser uses PDF text extraction and best-effort embedded image
-extraction. It does not yet perform OCR, translate into bilingual columns, or
-reconstruct complex figures/tables perfectly.
 
 Each inline comment also has an intent:
 

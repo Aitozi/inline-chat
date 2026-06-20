@@ -47,7 +47,6 @@
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.0.0",
-    "pdfjs-dist": "^6.0.227",
     "pngjs": "^7.0.0"
   },
   "devDependencies": {
