@@ -1,0 +1,45 @@
+public/app.js
+  s_ccb6726b310122::t_360c157b3ce684 1-4,15-17,60,102,120-122,443,470,492,495,1030,1042,1049-1092,1562,1571,1608,1721-1724,1731,1918,1923-1931,1941,1947-1958
+public/file-change-summary.js
+  s_7ea2b649843c07::t_911b2bfe3993a7 1-24
+public/index.html
+  s_ccb6726b310122::t_887e0ed60bee8b 115-116
+public/message-format.js
+  s_7ea2b649843c07::t_2a5ff4f0688459 1-5
+public/reply-draft.js
+  s_ccb6726b310122::t_d06fa12c7c787c 1-11
+public/styles.css
+  s_ccb6726b310122::t_9f2254d3e44682 539,542-543,549-581,793,800-808,1924-1925,1982-1985
+test/file-change-summary.test.js
+  s_7ea2b649843c07::t_966a60c212f31b 1-47
+test/message-format.test.js
+  s_ccb6726b310122::t_dbe35c20ce9db5 1-18
+test/reply-draft.test.js
+  s_ccb6726b310122::t_945db9c32884c2 1-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.10",
+  "base_commit_sha": "6e5bd0bff28dccbff8c8a6a4d1f9b218f6366d84",
+  "prompts": {},
+  "sessions": {
+    "s_7ea2b649843c07": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "019f6361-a83e-7b70-a1cd-a52a02755083",
+        "model": "unknown"
+      },
+      "human_author": "minwenjun <minwenjun@bytedance.com>"
+    },
+    "s_ccb6726b310122": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "019f748b-c5c2-73f3-8de5-2bad5377099b",
+        "model": "unknown"
+      },
+      "human_author": "minwenjun <minwenjun@bytedance.com>"
+    }
+  },
+  "attestation_metadata": {},
+  "remote_transcripts": {}
+}
