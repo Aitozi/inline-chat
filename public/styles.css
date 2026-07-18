@@ -536,16 +536,49 @@ button.danger:hover {
 }
 
 .workspace {
+  --files-panel-width: 316px;
   display: grid;
   gap: 14px;
-  grid-template-areas: "files editor comments";
-  grid-template-columns: minmax(260px, 316px) minmax(0, 1fr) minmax(300px, 360px);
+  grid-template-areas: "files file-resizer editor comments";
+  grid-template-columns: minmax(240px, var(--files-panel-width)) 8px minmax(0, 1fr) minmax(300px, 360px);
   min-height: 0;
   padding: 14px;
 }
 
 .workspace.comments-collapsed {
-  grid-template-columns: minmax(260px, 316px) minmax(0, 1fr) 44px;
+  grid-template-columns: minmax(240px, var(--files-panel-width)) 8px minmax(0, 1fr) 44px;
+}
+
+.file-panel-resizer {
+  cursor: col-resize;
+  grid-area: file-resizer;
+  margin: -14px -3px;
+  position: relative;
+  touch-action: none;
+  z-index: 1;
+}
+
+.file-panel-resizer::after {
+  background: var(--panel-border-strong);
+  border-radius: 999px;
+  content: "";
+  inset: 50% 2px auto;
+  opacity: 0;
+  position: absolute;
+  height: 36px;
+  transform: translateY(-50%);
+  transition: opacity 120ms ease;
+}
+
+.file-panel-resizer:hover::after,
+.file-panel-resizer:focus-visible::after,
+body.is-resizing-file-panel .file-panel-resizer::after {
+  opacity: 1;
+}
+
+body.is-resizing-file-panel {
+  cursor: col-resize;
+  user-select: none;
 }
 
 .files-panel,
@@ -757,11 +790,20 @@ button.danger:hover {
   color: var(--text);
   display: grid;
   gap: 6px;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
+  grid-template-columns: 30px minmax(0, 1fr) auto auto;
   min-height: 26px;
   padding: 0 8px 0 calc(8px + var(--depth) * 12px);
   text-align: left;
   width: 100%;
+}
+
+.file-change-lines {
+  color: var(--muted);
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tree-row:hover {
@@ -1879,8 +1921,8 @@ button:focus {
   }
 
   .workspace {
-    grid-template-areas: "files editor";
-    grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+    grid-template-areas: "files file-resizer editor";
+    grid-template-columns: minmax(240px, var(--files-panel-width)) 8px minmax(0, 1fr);
   }
 
   .comments-panel {
@@ -1935,6 +1977,10 @@ button:focus {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(180px, 28vh) minmax(0, 1fr);
     padding: 10px;
+  }
+
+  .file-panel-resizer {
+    display: none;
   }
 
 }

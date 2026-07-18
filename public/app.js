@@ -1,3 +1,7 @@
+import { normalizeStructuredMessageText } from "./message-format.js";
+import { formatChangedLineSummary } from "./file-change-summary.js";
+import { normalizeReplyDraft } from "./reply-draft.js";
+
 const pageParams = new URLSearchParams(window.location.search);
 const appName = "inline-chat";
 const repoParam = pageParams.get("repo") ?? "";
@@ -8,6 +12,9 @@ const MESSAGE_COLLAPSE_CHAR_THRESHOLD = 420;
 const MESSAGE_COLLAPSE_LINE_THRESHOLD = 8;
 const CODEX_REPLY_POLL_INTERVAL_MS = 5000;
 const CODEX_REPLY_POLL_WINDOW_MS = 120000;
+const FILE_PANEL_MIN_WIDTH = 240;
+const FILE_PANEL_MAX_WIDTH = 560;
+const DEFAULT_FILE_PANEL_WIDTH = 316;
 let activeFileScrollFrame = null;
 
 const state = {
@@ -50,6 +57,7 @@ const state = {
   branchSearchTimer: null,
   codexReplyPollTimer: null,
   codexReplyPollDeadline: 0,
+  filePanelWidth: storedFilePanelWidth(),
 };
 
 const elements = {
@@ -91,6 +99,7 @@ const elements = {
   fileSearch: document.querySelector("#fileSearch"),
   fileSearchMeta: document.querySelector("#fileSearchMeta"),
   fileList: document.querySelector("#fileList"),
+  filePanelResizer: document.querySelector("#filePanelResizer"),
   activeFile: document.querySelector("#activeFile"),
   lineCount: document.querySelector("#lineCount"),
   findCodeButton: document.querySelector("#findCodeButton"),
@@ -107,6 +116,9 @@ const elements = {
   toggleCommentsPanel: document.querySelector("#toggleCommentsPanel"),
   commentFormTemplate: document.querySelector("#commentFormTemplate"),
 };
+
+applyFilePanelWidth();
+setupFilePanelResizer();
 
 renderAppChrome();
 renderDesktopChrome();
@@ -428,6 +440,7 @@ document.addEventListener("keydown", handleCodeFindShortcut);
 
 async function refresh(options = {}) {
   const scrollState = options.preserveScroll ? captureScrollState() : null;
+  const replyDraft = captureFocusedReplyDraft();
   const repo = await getJson("/api/repo");
 
   state.repo = repo;
@@ -454,7 +467,7 @@ async function refresh(options = {}) {
   renderRepo();
   renderReviewControls();
   renderFiles();
-  renderCommentsPanel();
+  renderCommentsPanel({ replyDraft });
   setCommentsCollapsed(state.commentsCollapsed);
   renderDiff();
   updateCommentJumpControls();
@@ -476,9 +489,10 @@ async function loadCurrentComments() {
 
 async function refreshCommentsOnly(options = {}) {
   const scrollState = options.preserveScroll ? captureScrollState() : null;
+  const replyDraft = options.preserveReplyDraft === false ? null : captureFocusedReplyDraft();
   await loadCurrentComments();
   renderVisibleInlineComments();
-  renderCommentsPanel();
+  renderCommentsPanel({ replyDraft });
   updateCommentJumpControls();
   if (scrollState) restoreScrollState(scrollState);
   syncCodexReplyPolling();
@@ -1013,6 +1027,7 @@ function renderTreeNode(node, depth) {
 
   const count = state.comments.filter((comment) => comment.filePath === node.path && !comment.outOfScope).length;
   const file = node.file;
+  const changedLines = formatChangedLineSummary(file);
   const button = el(
     "button",
     {
@@ -1024,10 +1039,55 @@ function renderTreeNode(node, depth) {
     },
     fileIcon(node.path),
     el("span", { className: "tree-name" }, fileSearchLabel(node.name)),
+    changedLines ? el("span", { className: "file-change-lines", title: changedLines.title }, changedLines.label) : "",
     count ? el("strong", { className: "comment-count" }, String(count)) : "",
   );
   button.addEventListener("click", () => scrollToFile(node.path));
   return button;
+}
+
+function setupFilePanelResizer() {
+  const resizer = elements.filePanelResizer;
+  resizer.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    resizer.setPointerCapture(event.pointerId);
+    document.body.classList.add("is-resizing-file-panel");
+    resizer.addEventListener("pointermove", resizeFilePanel);
+    resizer.addEventListener("pointerup", stopResizingFilePanel, { once: true });
+    resizer.addEventListener("pointercancel", stopResizingFilePanel, { once: true });
+  });
+  resizer.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    state.filePanelWidth = clampFilePanelWidth(state.filePanelWidth + (event.key === "ArrowRight" ? 16 : -16));
+    applyFilePanelWidth();
+    localStorage.setItem(`${storagePrefix}.filePanelWidth`, String(state.filePanelWidth));
+  });
+}
+
+function resizeFilePanel(event) {
+  const workspaceLeft = elements.workspace.getBoundingClientRect().left;
+  state.filePanelWidth = clampFilePanelWidth(event.clientX - workspaceLeft - 14);
+  applyFilePanelWidth();
+}
+
+function stopResizingFilePanel(event) {
+  elements.filePanelResizer.releasePointerCapture?.(event.pointerId);
+  elements.filePanelResizer.removeEventListener("pointermove", resizeFilePanel);
+  document.body.classList.remove("is-resizing-file-panel");
+  localStorage.setItem(`${storagePrefix}.filePanelWidth`, String(Math.round(state.filePanelWidth)));
+}
+
+function applyFilePanelWidth() {
+  elements.workspace?.style.setProperty("--files-panel-width", `${state.filePanelWidth}px`);
+}
+
+function storedFilePanelWidth() {
+  return clampFilePanelWidth(Number(localStorage.getItem(`${storagePrefix}.filePanelWidth`)) || DEFAULT_FILE_PANEL_WIDTH);
+}
+
+function clampFilePanelWidth(width) {
+  return Math.min(FILE_PANEL_MAX_WIDTH, Math.max(FILE_PANEL_MIN_WIDTH, width));
 }
 
 function renderFilesPreservingFileListScroll() {
@@ -1499,7 +1559,7 @@ function locateComment(comment) {
   return fuzzy ? { lineNumber: fuzzy.newLine } : null;
 }
 
-function renderCommentsPanel() {
+function renderCommentsPanel(options = {}) {
   elements.commentsList.replaceChildren();
   elements.commentsCount.textContent = String(state.comments.length);
   updateCommentJumpControls();
@@ -1508,7 +1568,7 @@ function renderCommentsPanel() {
     return;
   }
   for (const comment of state.comments) {
-    elements.commentsList.append(renderCommentCard(comment));
+    elements.commentsList.append(renderCommentCard(comment, options));
   }
 }
 
@@ -1545,7 +1605,7 @@ function renderCommentCard(comment, options = {}) {
     }));
   }
   if (!options.compact && comment.status !== "resolved") {
-    thread.append(renderReplyForm(comment));
+    thread.append(renderReplyForm(comment, options.replyDraft));
   }
   card.append(thread);
 
@@ -1658,14 +1718,17 @@ function nearestCommentIndex(comments, direction) {
 }
 
 function renderMessage(message, options = {}) {
-  const collapsible = isMessageCollapsible(message);
+  const bodyText = message.author === "codex"
+    ? normalizeStructuredMessageText(message.body)
+    : message.body;
+  const collapsible = isMessageCollapsible({ ...message, body: bodyText });
   const expanded = state.expandedMessages.has(messageCollapseKey(message));
   const collapsed = collapsible && !expanded;
   const body = el("div", {
     className: `message-body${message.author === "codex" ? " is-structured" : ""}${collapsible ? " is-collapsible" : ""}${collapsed ? " is-collapsed" : ""}`,
   });
   if (message.author === "codex") {
-    body.append(renderStructuredText(message.body));
+    body.append(renderStructuredText(bodyText));
   } else {
     body.textContent = message.body;
   }
@@ -1852,11 +1915,20 @@ function renderCodeBlock(code, language) {
   );
 }
 
-function renderReplyForm(comment) {
+function renderReplyForm(comment, replyDraft = null) {
   const form = el("form", { className: "reply-form" },
     el("textarea", { name: "body", rows: "2", placeholder: "Reply as user" }),
     el("div", { className: "form-actions" }, el("button", { type: "submit" }, "Reply")),
   );
+  const textarea = form.querySelector("textarea");
+  const restoredDraft = replyDraft?.commentId === comment.id ? replyDraft : null;
+  if (restoredDraft) {
+    textarea.value = restoredDraft.body;
+    queueMicrotask(() => {
+      textarea.focus();
+      textarea.setSelectionRange(restoredDraft.selectionStart, restoredDraft.selectionEnd);
+    });
+  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const body = new FormData(form).get("body").trim();
@@ -1866,10 +1938,22 @@ function renderReplyForm(comment) {
       author: "user",
       notifyCodex: true,
     });
-    await refreshCommentsOnly({ preserveScroll: true });
+    await refreshCommentsOnly({ preserveScroll: true, preserveReplyDraft: false });
     handleCodexNotification(payload, payload.comment);
   });
   return form;
+}
+
+function captureFocusedReplyDraft() {
+  const textarea = document.activeElement;
+  if (!(textarea instanceof HTMLTextAreaElement)) return null;
+  const card = textarea.closest("[data-comment-id]");
+  return normalizeReplyDraft({
+    commentId: card?.dataset.commentId,
+    body: textarea.value,
+    selectionStart: textarea.selectionStart,
+    selectionEnd: textarea.selectionEnd,
+  });
 }
 
 function handleCodexNotification(payload, comment) {
