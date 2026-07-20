@@ -1,6 +1,8 @@
 import { normalizeStructuredMessageText } from "./message-format.js";
 import { formatChangedLineSummary } from "./file-change-summary.js";
-import { normalizeReplyDraft } from "./reply-draft.js";
+import { getReplyDraft, normalizeReplyDraft, saveReplyDraft } from "./reply-draft.js";
+import { codexThreadUrl } from "./codex-thread-link.js";
+import { shouldDeferCommentRefresh } from "./comment-refresh.js";
 
 const pageParams = new URLSearchParams(window.location.search);
 const appName = "inline-chat";
@@ -50,6 +52,7 @@ const state = {
   reviewedFiles: new Set(),
   expandedFolds: new Set(),
   expandedMessages: new Set(),
+  replyDrafts: new Map(),
   loadingFolds: new Set(),
   foldErrors: new Map(),
   fileTextCache: new Map(),
@@ -84,6 +87,7 @@ const elements = {
   newSessionCommitControl: document.querySelector("#newSessionCommitControl"),
   repoMeta: document.querySelector("#repoMeta"),
   refreshButton: document.querySelector("#refreshButton"),
+  codexThreadButton: document.querySelector("#codexThreadButton"),
   sessionsButton: document.querySelector("#sessionsButton"),
   prevCommentButton: document.querySelector("#prevCommentButton"),
   nextCommentButton: document.querySelector("#nextCommentButton"),
@@ -317,9 +321,18 @@ function renderSessionCard(session) {
   const baseCommitLine = formatBaseCommitSummary(session);
   if (baseCommitLine) details.push(el("p", { className: "session-meta" }, baseCommitLine));
   details.push(el("p", { className: "session-counts" }, `${session.comments?.open ?? 0} open / ${session.comments?.total ?? 0} total comments`));
+  const codexUrl = codexThreadUrl(session.codex?.threadId);
+  if (codexUrl) {
+    details.push(el("p", { className: "session-codex-meta", title: session.codex.threadId }, `Codex thread · ${shortId(session.codex.threadId)}`));
+  } else {
+    details.push(el("p", { className: "session-codex-meta" }, "Codex thread starts with the first comment"));
+  }
+  const codexButton = codexUrl
+    ? el("a", { className: "codex-thread-link", href: codexUrl, title: "Open this review session in Codex" }, "Track in Codex")
+    : null;
   card.append(
     el("div", { className: "session-card-main" }, ...details),
-    el("div", { className: "session-card-actions" }, continueButton, deleteButton),
+    el("div", { className: "session-card-actions" }, continueButton, codexButton, deleteButton),
   );
   return card;
 }
@@ -441,6 +454,7 @@ document.addEventListener("keydown", handleCodeFindShortcut);
 async function refresh(options = {}) {
   const scrollState = options.preserveScroll ? captureScrollState() : null;
   const replyDraft = captureFocusedReplyDraft();
+  if (replyDraft) saveReplyDraft(state.replyDrafts, replyDraft);
   const repo = await getJson("/api/repo");
 
   state.repo = repo;
@@ -490,12 +504,21 @@ async function loadCurrentComments() {
 async function refreshCommentsOnly(options = {}) {
   const scrollState = options.preserveScroll ? captureScrollState() : null;
   const replyDraft = options.preserveReplyDraft === false ? null : captureFocusedReplyDraft();
+  if (replyDraft) saveReplyDraft(state.replyDrafts, replyDraft);
   await loadCurrentComments();
-  renderVisibleInlineComments();
-  renderCommentsPanel({ replyDraft });
-  updateCommentJumpControls();
-  if (scrollState) restoreScrollState(scrollState);
+  if (!shouldDeferCommentRefresh({ isEditing: hasActiveCommentEditor(), force: options.force })) {
+    renderVisibleInlineComments();
+    renderCommentsPanel({ replyDraft });
+    updateCommentJumpControls();
+    if (scrollState) restoreScrollState(scrollState);
+  }
   syncCodexReplyPolling();
+}
+
+function hasActiveCommentEditor() {
+  const activeElement = document.activeElement;
+  return activeElement instanceof HTMLTextAreaElement
+    && Boolean(activeElement.closest(".inline-form, .reply-form"));
 }
 
 async function notifyPendingCodexComments() {
@@ -799,6 +822,19 @@ function renderReviewControls() {
   );
   elements.commitRef.value = state.review.commit;
   setReviewControlsLocked(Boolean(state.currentSession));
+  renderCodexThreadEntry();
+}
+
+function renderCodexThreadEntry() {
+  const threadId = state.currentSession?.codex?.threadId;
+  const url = codexThreadUrl(threadId);
+  elements.codexThreadButton.hidden = !url;
+  if (!url) {
+    elements.codexThreadButton.removeAttribute("href");
+    return;
+  }
+  elements.codexThreadButton.href = url;
+  elements.codexThreadButton.title = `Open Codex thread ${threadId}`;
 }
 
 function setReviewControlsLocked(locked) {
@@ -1921,14 +1957,23 @@ function renderReplyForm(comment, replyDraft = null) {
     el("div", { className: "form-actions" }, el("button", { type: "submit" }, "Reply")),
   );
   const textarea = form.querySelector("textarea");
-  const restoredDraft = replyDraft?.commentId === comment.id ? replyDraft : null;
+  const focusedDraft = replyDraft?.commentId === comment.id ? replyDraft : null;
+  const restoredDraft = focusedDraft ?? getReplyDraft(state.replyDrafts, comment.id);
   if (restoredDraft) {
     textarea.value = restoredDraft.body;
-    queueMicrotask(() => {
+    if (focusedDraft) queueMicrotask(() => {
       textarea.focus();
       textarea.setSelectionRange(restoredDraft.selectionStart, restoredDraft.selectionEnd);
     });
   }
+  textarea.addEventListener("input", () => {
+    saveReplyDraft(state.replyDrafts, {
+      commentId: comment.id,
+      body: textarea.value,
+      selectionStart: textarea.selectionStart,
+      selectionEnd: textarea.selectionEnd,
+    });
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const body = new FormData(form).get("body").trim();
@@ -1938,6 +1983,7 @@ function renderReplyForm(comment, replyDraft = null) {
       author: "user",
       notifyCodex: true,
     });
+    state.replyDrafts.delete(comment.id);
     await refreshCommentsOnly({ preserveScroll: true, preserveReplyDraft: false });
     handleCodexNotification(payload, payload.comment);
   });

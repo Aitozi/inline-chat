@@ -372,17 +372,21 @@ async function routeApi({
   sendJson(response, 404, { error: "Not found." });
 }
 
-function shouldNotifyPendingCodexComment(comment) {
+export function shouldNotifyPendingCodexComment(comment, now = Date.now()) {
   const latest = comment.thread.at(-1);
   if (!latest || latest.author !== "user") return false;
   const notification = latest.codexNotification;
   if (!notification) return true;
   if (notification.status === "failed" || notification.status === "skipped") return true;
-  if (notification.status === "queued") return false;
+  if (notification.status === "queued") return shouldRetryCodexNotification(notification, now);
   if (notification.status !== "sent") return false;
+  return shouldRetryCodexNotification(notification, now);
+}
+
+function shouldRetryCodexNotification(notification, now) {
   const sentAt = Date.parse(notification.createdAt ?? "");
   if (!Number.isFinite(sentAt)) return true;
-  return Date.now() - sentAt >= CODEX_RENOTIFY_AFTER_MS;
+  return now - sentAt >= CODEX_RENOTIFY_AFTER_MS;
 }
 
 async function notifyAndRecordCodexForReply({

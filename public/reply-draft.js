@@ -6,6 +6,16 @@ export function normalizeReplyDraft(draft) {
   return { commentId: draft.commentId, body: draft.body, selectionStart, selectionEnd };
 }
 
+export function saveReplyDraft(drafts, draft) {
+  const normalized = normalizeReplyDraft(draft);
+  if (normalized) drafts.set(normalized.commentId, normalized);
+  return normalized;
+}
+
+export function getReplyDraft(drafts, commentId) {
+  return normalizeReplyDraft(drafts.get(commentId));
+}
+
 function clampSelection(value, length) {
   return Math.min(length, Math.max(0, Number.isInteger(value) ? value : length));
 }

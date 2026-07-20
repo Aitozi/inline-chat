@@ -232,6 +232,7 @@ body {
 
 .session-meta,
 .session-counts,
+.session-codex-meta,
 .session-empty {
   color: var(--muted);
   font-size: 12px;
@@ -240,6 +241,35 @@ body {
 
 .session-counts {
   margin-top: 4px;
+}
+
+.session-codex-meta {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  margin: 5px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codex-thread-link {
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid var(--panel-border-strong);
+  border-radius: 6px;
+  color: var(--accent-strong);
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 9px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.codex-thread-link:hover {
+  background: var(--accent-soft);
 }
 
 button,

@@ -20,6 +20,13 @@ export function normalizeCodexThreadId(value) {
   return threadId;
 }
 
+export function buildCodexThreadName({ repoRoot, session } = {}) {
+  const sessionTitle = typeof session?.title === "string" ? session.title.trim() : "";
+  const repoName = typeof repoRoot === "string" ? path.basename(repoRoot) : "";
+  const subject = sessionTitle || repoName || "review";
+  return `inline-chat-review: ${subject}`;
+}
+
 export function buildCodexCommentPrompt({ repoRoot, session, comment, replyBaseUrl }) {
   const latest = comment.thread.at(-1);
   const reviewTarget = session?.reviewTarget ?? comment.reviewTarget;
@@ -113,7 +120,7 @@ class CodexAppServerNotifier {
     waitUntilComplete,
   }) {
     const prompt = buildCodexCommentPrompt({ repoRoot, session, comment, replyBaseUrl });
-    return this.enqueueNotification(async ({ resolve, reject }) => {
+    const notification = this.enqueueNotification(async ({ resolve, reject }) => {
       let notification = null;
       try {
         if (shouldStart && !await shouldStart()) {
@@ -122,7 +129,7 @@ class CodexAppServerNotifier {
           return;
         }
         await this.ensureInitialized();
-        const activeThreadId = await this.resolveThreadId({ threadId, repoRoot, onThreadStarted });
+        const activeThreadId = await this.resolveThreadId({ threadId, repoRoot, session, onThreadStarted });
         const result = await this.request("turn/start", {
           threadId: activeThreadId,
           cwd: repoRoot,
@@ -138,17 +145,18 @@ class CodexAppServerNotifier {
         reject(error);
         return;
       }
-
-      if (!notification?.ok || !waitUntilComplete) return;
-      try {
-        await waitUntilComplete(notification);
-      } catch (error) {
+    });
+    if (!waitUntilComplete) return notification;
+    return notification.then((result) => {
+      if (!result?.ok) return result;
+      void Promise.resolve(waitUntilComplete(result)).catch((error) => {
         this.log(`[inline-chat] Codex notification completion wait failed: ${error.message}`);
-      }
+      });
+      return result;
     });
   }
 
-  async resolveThreadId({ threadId, repoRoot, onThreadStarted }) {
+  async resolveThreadId({ threadId, repoRoot, session, onThreadStarted }) {
     if (threadId) {
       try {
         await this.request("thread/resume", { threadId });
@@ -157,12 +165,12 @@ class CodexAppServerNotifier {
         this.log(`[inline-chat] Codex thread ${threadId} could not be resumed; starting a new thread: ${error.message}`);
       }
     }
-    const freshThreadId = await this.startThread({ repoRoot });
+    const freshThreadId = await this.startThread({ repoRoot, session });
     await onThreadStarted?.(freshThreadId);
     return freshThreadId;
   }
 
-  async startThread({ repoRoot }) {
+  async startThread({ repoRoot, session }) {
     const result = await this.request("thread/start", {
       cwd: repoRoot,
       serviceName: "inline-chat",
@@ -170,6 +178,14 @@ class CodexAppServerNotifier {
     });
     const threadId = result?.thread?.id ?? result?.threadId ?? "";
     if (!threadId) throw new Error("Codex thread/start did not return a thread id.");
+    try {
+      await this.request("thread/name/set", {
+        threadId,
+        name: buildCodexThreadName({ repoRoot, session }),
+      });
+    } catch (error) {
+      this.log(`[inline-chat] Failed to name Codex thread ${threadId}: ${error.message}`);
+    }
     return threadId;
   }
 

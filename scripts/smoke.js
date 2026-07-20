@@ -206,7 +206,7 @@ const fallbackNotifier = createCodexNotifier({
 const fallbackNotification = await fallbackNotifier.notifyCommentReply({
   threadId: "dead-thread",
   repoRoot: dir,
-  session: { id: "fallback-session", reviewTarget: { mode: "working" } },
+  session: { id: "fallback-session", title: "Working tree", reviewTarget: { mode: "working" } },
   comment: {
     id: "fallback-comment",
     sessionId: "fallback-session",
@@ -221,8 +221,12 @@ assert.equal(fallbackNotification.threadId, "fresh-thread");
 assert.equal(fallbackNotification.turnId, "fresh-turn");
 assert.deepEqual(
   codexRpcCalls.map((call) => call.method),
-  ["initialize", "thread/resume", "thread/start", "turn/start"],
+  ["initialize", "thread/resume", "thread/start", "thread/name/set", "turn/start"],
 );
+assert.deepEqual(codexRpcCalls.at(-2).params, {
+  threadId: "fresh-thread",
+  name: "inline-chat-review: Working tree",
+});
 assert.deepEqual(resumedFallbackThreads, ["fresh-thread"]);
 fallbackNotifier.shutdown();
 process.env.PATH = `${gitWrapperDir}${path.delimiter}${originalPath}`;
@@ -285,18 +289,16 @@ const secondQueuedNotify = queuedNotifier.notifyCommentReply({
   session: { id: "queued-session", reviewTarget: { mode: "working" } },
   comment: queuedComment("queued-comment-2", "second"),
 });
-await sleep(30);
-assert.equal(
-  queuedRpcCalls.filter((call) => call.method === "turn/start").length,
-  1,
-  "second Codex notification must wait for the first comment to complete",
+await waitFor(
+  () => queuedRpcCalls.filter((call) => call.method === "turn/start").length === 2,
+  "second Codex notification should start without waiting for the first reply",
 );
 releaseFirstQueuedTurn();
 await Promise.all([firstQueuedNotify, secondQueuedNotify]);
 assert.equal(
   queuedRpcCalls.filter((call) => call.method === "turn/start").length,
   2,
-  "queued Codex notification should start after the previous comment completes",
+  "both Codex notifications should start independently of reply completion",
 );
 queuedNotifier.shutdown();
 
