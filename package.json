@@ -1,10 +1,34 @@
 {
   "name": "inline-chat",
   "version": "0.1.0",
-  "description": "Local inline review app for Codex workflows.",
+  "description": "A local-first inline code review workspace for humans and coding agents.",
   "author": "inline-chat contributors",
   "license": "MIT",
-  "private": true,
+  "homepage": "https://github.com/Aitozi/inline-chat#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aitozi/inline-chat.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Aitozi/inline-chat/issues"
+  },
+  "keywords": [
+    "code-review",
+    "codex",
+    "developer-tools",
+    "git",
+    "local-first"
+  ],
+  "files": [
+    "bin/",
+    "macos/",
+    "public/",
+    "server/",
+    "skills/",
+    "src/",
+    "LICENSE",
+    "README.md"
+  ],
   "type": "module",
   "bin": {
     "inline-chat": "./bin/inline-chat.js"

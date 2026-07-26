@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="inline-chat is a local-first code review workspace where humans and coding agents discuss changes directly on the diff."
+    />
+    <meta name="theme-color" content="#f3f0e8" />
+    <title>inline-chat — Review code where the work happens</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2317211e'/%3E%3Ctext x='12' y='43' fill='%23b8f5d2' font-family='monospace' font-size='31' font-weight='700'%3Ei:%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+    <header class="site-header">
+      <a class="wordmark" href="#top" aria-label="inline-chat home">
+        <span class="wordmark-mark" aria-hidden="true">i:</span>
+        <span>inline-chat</span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#workflow">Workflow</a>
+        <a href="https://github.com/Aitozi/inline-chat">GitHub ↗</a>
+      </nav>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span></span> Local-first code review</p>
+          <h1>Leave the conversation <em>on the code.</em></h1>
+          <p class="hero-lede">
+            A focused review desk for humans and coding agents. Browse the diff,
+            ask on a line, hand off a task, and keep every reply attached to its
+            context—before the commit leaves your machine.
+          </p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="https://github.com/Aitozi/inline-chat">
+              View on GitHub
+              <span aria-hidden="true">↗</span>
+            </a>
+            <a class="button button-secondary" href="#demo">See it in action ↓</a>
+          </div>
+          <div class="install-line" aria-label="Installation command">
+            <code>git clone git@github.com:Aitozi/inline-chat.git</code>
+            <button type="button" data-copy="git clone git@github.com:Aitozi/inline-chat.git">
+              Copy
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-note" aria-hidden="true">
+          <span>01</span>
+          <p>Built for the messy, useful conversation before “looks good to me.”</p>
+        </div>
+      </section>
+
+      <section id="demo" class="demo-section" aria-labelledby="demo-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow"><span></span> Real product, real workflow</p>
+            <h2 id="demo-title">This is the actual desk.</h2>
+          </div>
+          <p>
+            Screenshots captured from a running build: review targets, local
+            sessions, file summaries, and inline Codex replies.
+          </p>
+        </div>
+
+        <div class="screenshot-story">
+          <figure class="product-shot product-shot-primary">
+            <a href="./assets/screenshots/diff-summary.png" aria-label="Open the full-size inline-chat diff review screenshot">
+              <span class="shot-window-bar" aria-hidden="true">
+                <i></i><i></i><i></i>
+                <b>inline-chat · working tree</b>
+                <small>real product UI</small>
+              </span>
+              <img
+                src="./assets/screenshots/diff-summary.png"
+                alt="The real inline-chat review workspace showing a file tree, the Summarize changes action, a code diff, and a line-level conversation with Codex."
+                width="2560"
+                height="1440"
+              />
+            </a>
+            <figcaption>
+              <span class="shot-index">01</span>
+              <div>
+                <p class="shot-kicker">Review where the change lives</p>
+                <h3>Diff, task, and reply—visible at once.</h3>
+                <p>
+                  Browse changed files, request a per-file summary, and keep the
+                  human–agent conversation anchored to the exact line.
+                </p>
+              </div>
+            </figcaption>
+          </figure>
+
+          <div class="screenshot-pair">
+            <figure class="product-shot">
+              <a href="./assets/screenshots/review-sessions.png" aria-label="Open the full-size review sessions screenshot">
+                <span class="shot-window-bar" aria-hidden="true">
+                  <i></i><i></i><i></i>
+                  <b>review sessions</b>
+                  <small>real product UI</small>
+                </span>
+                <img
+                  src="./assets/screenshots/review-sessions.png"
+                  alt="The real inline-chat review sessions screen with one working-tree review and its open comment count."
+                  width="2560"
+                  height="1440"
+                  loading="lazy"
+                />
+              </a>
+              <figcaption>
+                <span class="shot-index">02</span>
+                <div>
+                  <p class="shot-kicker">Return without losing context</p>
+                  <h3>Every review keeps its own thread.</h3>
+                  <p>Resume a session with its target, comments, and Codex binding intact.</p>
+                </div>
+              </figcaption>
+            </figure>
+
+            <figure class="product-shot product-shot-offset">
+              <a href="./assets/screenshots/new-review.png" aria-label="Open the full-size new review screenshot">
+                <span class="shot-window-bar" aria-hidden="true">
+                  <i></i><i></i><i></i>
+                  <b>new review</b>
+                  <small>real product UI</small>
+                </span>
+                <img
+                  src="./assets/screenshots/new-review.png"
+                  alt="The real inline-chat new review screen with controls for creating a working-tree review."
+                  width="2560"
+                  height="1440"
+                  loading="lazy"
+                />
+              </a>
+              <figcaption>
+                <span class="shot-index">03</span>
+                <div>
+                  <p class="shot-kicker">Choose the right comparison</p>
+                  <h3>Start from the working tree, a base, or one commit.</h3>
+                  <p>Create a focused review before the code ever leaves your machine.</p>
+                </div>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+        <p class="demo-caption">
+          <span>Captured from inline-chat v0.1.0 + local summary changes</span>
+          <span>Demo repository · no personal project data</span>
+        </p>
+      </section>
+
+      <section id="features" class="features" aria-labelledby="features-title">
+        <div class="feature-intro">
+          <p class="eyebrow"><span></span> Why inline-chat</p>
+          <h2 id="features-title">Review is a conversation,<br />not a checklist.</h2>
+        </div>
+        <article class="feature feature-wide">
+          <span class="feature-number">01</span>
+          <div class="feature-icon" aria-hidden="true">
+            <span class="line-art"></span>
+            <i></i><i></i><i></i>
+          </div>
+          <div>
+            <h3>Context that does not drift</h3>
+            <p>
+              Attach questions and tasks to the exact line. When code moves,
+              stale anchors are marked instead of silently pointing somewhere else.
+            </p>
+          </div>
+        </article>
+        <article class="feature">
+          <span class="feature-number">02</span>
+          <div>
+            <h3>Three ways to review</h3>
+            <p>Inspect the working tree, compare against a base branch, or focus on one commit.</p>
+          </div>
+          <div class="mode-stack" aria-hidden="true">
+            <span>Working tree <i>⌘1</i></span>
+            <span>Against base <i>⌘2</i></span>
+            <span>Commit <i>⌘3</i></span>
+          </div>
+        </article>
+        <article class="feature feature-dark">
+          <span class="feature-number">03</span>
+          <div>
+            <h3>Agents join the thread</h3>
+            <p>
+              Bind a review session to Codex. Questions stay questions; explicit
+              tasks can become tested code changes.
+            </p>
+          </div>
+          <div class="agent-dialogue" aria-hidden="true">
+            <p><b>YOU</b> Why is this branch needed?</p>
+            <p><b>&gt;_</b> It handles repositories without an upstream ref.</p>
+          </div>
+        </article>
+        <article class="feature feature-local">
+          <span class="feature-number">04</span>
+          <div>
+            <h3>Local means local</h3>
+            <p>
+              The service binds to loopback. Sessions and comments stay in
+              <code>.git/inline-chat</code>, beside the work they describe.
+            </p>
+          </div>
+          <div class="orbit" aria-hidden="true"><span>⌂</span></div>
+        </article>
+      </section>
+
+      <section id="workflow" class="workflow" aria-labelledby="workflow-title">
+        <div class="workflow-copy">
+          <p class="eyebrow eyebrow-light"><span></span> From diff to decision</p>
+          <h2 id="workflow-title">A short loop for serious review.</h2>
+          <p>
+            Open a repository, choose the comparison, and talk where the change
+            actually lives. The history remains inspectable and portable.
+          </p>
+          <a href="https://github.com/Aitozi/inline-chat#run">Read the setup guide ↗</a>
+        </div>
+        <ol class="workflow-steps">
+          <li><span>1</span><div><strong>Open</strong><small>Select any local Git repository.</small></div></li>
+          <li><span>2</span><div><strong>Review</strong><small>Read the diff and comment on a line.</small></div></li>
+          <li><span>3</span><div><strong>Discuss</strong><small>Reply yourself or bring in an agent.</small></div></li>
+          <li><span>4</span><div><strong>Resolve</strong><small>Verify the change and close the thread.</small></div></li>
+        </ol>
+      </section>
+
+      <section class="closing">
+        <p class="eyebrow"><span></span> Open source · MIT</p>
+        <h2>Make the review<br /><em>worth reading.</em></h2>
+        <a class="button button-primary" href="https://github.com/Aitozi/inline-chat">
+          Explore inline-chat on GitHub <span>↗</span>
+        </a>
+      </section>
+    </main>
+
+    <footer>
+      <a class="wordmark" href="#top"><span class="wordmark-mark">i:</span><span>inline-chat</span></a>
+      <p>Local-first code review for humans and coding agents.</p>
+      <p>Not affiliated with or endorsed by OpenAI.</p>
+    </footer>
+
+    <div class="copy-toast" role="status" aria-live="polite">Copied to clipboard</div>
+    <script src="./script.js"></script>
+  </body>
+</html>

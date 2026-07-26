@@ -2,6 +2,20 @@
 
 Local pre-commit code review surface for Codex workflows.
 
+![MIT licensed](https://img.shields.io/badge/license-MIT-17211e)
+![Node 20+](https://img.shields.io/badge/node-%3E%3D20-55d894)
+
+inline-chat keeps code review close to the working tree: browse a local diff,
+leave line-level questions or tasks, and continue the conversation with Codex
+without publishing repository contents to a remote review system.
+
+The product website is available as a static page in [`website/`](website/).
+Preview it locally with:
+
+```bash
+python3 -m http.server 4173 --directory website
+```
+
 ## MVP
 
 - Local Web UI for browsing repo files and adding inline comments.
@@ -35,6 +49,7 @@ flowchart LR
 ## Run
 
 ```bash
+npm install
 npm run service:start -- --repo /path/to/repo --port 48000
 ```
 
@@ -81,12 +96,43 @@ To build an unsigned local `.app` directory:
 npm run app:pack
 ```
 
+To build an unsigned drag-to-install `.dmg` for the current Mac:
+
+```bash
+npm run app:release
+```
+
 The packaged app is written under `dist/mac-<arch>/inline-chat.app`. The native
 shell bundles the JavaScript runtime files under
-`Contents/Resources/InlineChat/`; if `node_modules` exists locally, runtime
-dependencies are copied too. The app stores review sessions and comments in the
-selected repository's `.git/inline-chat/` directory, the same as the CLI and
-browser service.
+`Contents/Resources/InlineChat/`, including a Node executable and runtime
+dependencies, so the target Mac does not need Node.js installed separately. The
+app stores review sessions and comments in the selected repository's
+`.git/inline-chat/` directory, the same as the CLI and browser service.
+
+## Releases
+
+Pushing a version tag runs `.github/workflows/release.yml`. GitHub Actions builds
+separate Apple silicon and Intel disk images, runs the test suite, creates
+SHA-256 checksum files, and publishes a GitHub Release.
+
+The tag must match the version in `package.json`:
+
+```bash
+# package.json is already at 0.1.0 for the first release.
+npm test
+git push origin main
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+For a later patch release, run `npm version patch --no-git-tag-version`, commit
+the updated `package.json` and `package-lock.json`, push `main`, and then push
+the matching tag.
+
+These release artifacts are unsigned. Public distribution without a Gatekeeper
+warning additionally requires an Apple Developer Program membership, a
+Developer ID Application certificate, hardened-runtime signing, and Apple
+notarization.
 
 The native shell source lives in `macos/Sources/App.swift`. A Burrow-style
 `macos/project.yml` is included for XcodeGen users, but the default
@@ -181,6 +227,15 @@ The effective behavior is:
 - `Agent-directed code changes` + `Question`: reply only.
 - `Agent-directed code changes` + `Task`: modify code, validate, reply, and
   leave the comment open for the user to confirm and resolve.
+
+## Contributing and security
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before
+opening a pull request. Please report vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md).
+
+inline-chat is released under the [MIT License](LICENSE). Codex is a product of
+OpenAI; this project is not affiliated with or endorsed by OpenAI.
 
 ## Review modes
 
@@ -308,7 +363,3 @@ The draft skill for agent/comment interaction is stored at
 - avoid editing another person's reviewed code unless explicitly authorized;
 - modify code, validate, and reply in agent-directed review mode while leaving
   comments open for user confirmation.
-
-## License
-
-inline-chat is released under the [MIT License](LICENSE).
