@@ -443,6 +443,12 @@ final class InlineChatServer {
             return URL(fileURLWithPath: explicit)
         }
 
+        if let bundled = Bundle.main.resourceURL?
+            .appendingPathComponent("InlineChat/node/bin/node"),
+           fileManager.isExecutableFile(atPath: bundled.path) {
+            return bundled
+        }
+
         for candidate in ["/opt/homebrew/bin/node", "/usr/local/bin/node"] where fileManager.isExecutableFile(atPath: candidate) {
             return URL(fileURLWithPath: candidate)
         }
