@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="inline-chat is a local-first code review workspace where humans and coding agents discuss changes directly on the diff."
+    />
+    <meta name="theme-color" content="#f3f0e8" />
+    <title>inline-chat — Review code where the work happens</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2317211e'/%3E%3Ctext x='12' y='43' fill='%23b8f5d2' font-family='monospace' font-size='31' font-weight='700'%3Ei:%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+    <header class="site-header">
+      <a class="wordmark" href="#top" aria-label="inline-chat home">
+        <span class="wordmark-mark" aria-hidden="true">i:</span>
+        <span>inline-chat</span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#workflow">Workflow</a>
+        <a href="https://github.com/Aitozi/inline-chat">GitHub ↗</a>
+      </nav>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span></span> Local-first code review</p>
+          <h1>Leave the conversation <em>on the code.</em></h1>
+          <p class="hero-lede">
+            A focused review desk for humans and coding agents. Browse the diff,
+            ask on a line, hand off a task, and keep every reply attached to its
+            context—before the commit leaves your machine.
+          </p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="https://github.com/Aitozi/inline-chat">
+              View on GitHub
+              <span aria-hidden="true">↗</span>
+            </a>
+            <a class="button button-secondary" href="#demo">See it in action ↓</a>
+          </div>
+          <div class="install-line" aria-label="Installation command">
+            <code>git clone git@github.com:Aitozi/inline-chat.git</code>
+            <button type="button" data-copy="git clone git@github.com:Aitozi/inline-chat.git">
+              Copy
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-note" aria-hidden="true">
+          <span>01</span>
+          <p>Built for the messy, useful conversation before “looks good to me.”</p>
+        </div>
+      </section>
+
+      <section id="demo" class="demo-section" aria-labelledby="demo-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow"><span></span> The review desk</p>
+            <h2 id="demo-title">One surface. Full context.</h2>
+          </div>
+          <p>
+            Switch review targets without losing the thread. Comments stay local
+            to the repository and isolated by session.
+          </p>
+        </div>
+
+        <div class="product-frame">
+          <div class="window-bar">
+            <div class="traffic-lights" aria-hidden="true">
+              <i></i><i></i><i></i>
+            </div>
+            <div class="window-title">
+              <span class="mini-mark">i:</span>
+              inline-chat
+            </div>
+            <div class="window-meta">localhost · private</div>
+          </div>
+
+          <div class="product-toolbar">
+            <div class="product-brand">
+              <span class="mini-mark">i:</span>
+              <strong>inline-chat</strong>
+            </div>
+            <div class="mode-tabs" role="group" aria-label="Review target">
+              <button class="mode-tab is-active" type="button" data-mode="working">Working tree</button>
+              <button class="mode-tab" type="button" data-mode="base">Against base</button>
+              <button class="mode-tab" type="button" data-mode="commit">Commit</button>
+            </div>
+            <div class="repo-pill">aitozi / inline-chat</div>
+          </div>
+
+          <div class="review-grid">
+            <aside class="file-pane">
+              <div class="pane-label">
+                <span>Files</span><span class="count">4</span>
+              </div>
+              <div class="file-search">⌕&nbsp;&nbsp; Search files…</div>
+              <div class="file-tree">
+                <button type="button">
+                  <span class="file-status modified">M</span>
+                  <span>public</span>
+                </button>
+                <button class="nested is-selected" type="button">
+                  <span class="file-status modified">M</span>
+                  <span>app.js</span>
+                  <small>+18 −4</small>
+                </button>
+                <button class="nested" type="button">
+                  <span class="file-status added">A</span>
+                  <span>comment-location.js</span>
+                  <small>+42</small>
+                </button>
+                <button type="button">
+                  <span class="file-status modified">M</span>
+                  <span>server/index.js</span>
+                  <small>+29 −1</small>
+                </button>
+                <button type="button">
+                  <span class="file-status added">A</span>
+                  <span>test/comment-location.test.js</span>
+                  <small>+36</small>
+                </button>
+              </div>
+              <div class="session-card">
+                <span class="session-dot"></span>
+                <div>
+                  <strong>Review session #12</strong>
+                  <small>2 open · linked to Codex</small>
+                </div>
+              </div>
+            </aside>
+
+            <section class="code-pane">
+              <div class="pane-label code-heading">
+                <span><b>JS</b> public/app.js</span>
+                <span class="diff-stat">+18&nbsp;&nbsp;−4</span>
+              </div>
+              <div class="code-scroll" aria-label="Illustrative code diff">
+                <div class="code-line context"><i>86</i><i>86</i><code>function scrollToComment(comment) {</code></div>
+                <div class="code-line context"><i>87</i><i>87</i><code>  const file = state.files.find((item) =&gt;</code></div>
+                <div class="code-line context"><i>88</i><i>88</i><code>    item.path === comment.file</code></div>
+                <div class="code-line context"><i>89</i><i>89</i><code>  );</code></div>
+                <div class="code-line removed"><i>90</i><i></i><code>- selectFile(file);</code></div>
+                <div class="code-line added"><i></i><i>90</i><code>+ await selectFile(file);</code></div>
+                <div class="code-line added is-commented"><i></i><i>91</i><code>+ revealCommentLocation(comment);</code><button aria-label="Open comment">2</button></div>
+                <div class="inline-thread">
+                  <div class="thread-author">
+                    <span class="avatar avatar-human">Y</span>
+                    <div><strong>You</strong><small> just now</small></div>
+                    <span class="intent">TASK</span>
+                  </div>
+                  <p>Can we keep the target line visible after the file finishes rendering?</p>
+                  <div class="thread-reply">
+                    <span class="avatar avatar-agent">&gt;_</span>
+                    <p><strong>Codex</strong> Added a deferred location reveal and a focused regression test.</p>
+                  </div>
+                </div>
+                <div class="code-line context"><i>91</i><i>92</i><code>}</code></div>
+                <div class="code-line context"><i>92</i><i>93</i><code></code></div>
+                <div class="code-line context"><i>93</i><i>94</i><code>export { scrollToComment };</code></div>
+              </div>
+            </section>
+
+            <aside class="comment-pane">
+              <div class="pane-label">
+                <span>Comments</span><span class="count">2 open</span>
+              </div>
+              <article class="comment-card is-current">
+                <div class="comment-card-top">
+                  <span class="avatar avatar-human">Y</span>
+                  <div><strong>You</strong><small>public/app.js · 91</small></div>
+                  <span class="status-dot"></span>
+                </div>
+                <p>Keep the target line visible after render?</p>
+                <div class="reply-chip"><span class="avatar avatar-agent">&gt;_</span> Codex replied</div>
+              </article>
+              <article class="comment-card">
+                <div class="comment-card-top">
+                  <span class="avatar avatar-human">Y</span>
+                  <div><strong>You</strong><small>server/index.js · 142</small></div>
+                  <span class="status-dot"></span>
+                </div>
+                <p>Does this path stay inside the selected repository?</p>
+              </article>
+              <button class="next-comment" type="button">Next comment <span>↓</span></button>
+              <div class="local-note">
+                <span>⌂</span>
+                <p><strong>Local by default</strong>Review data lives under the repository’s <code>.git</code> directory.</p>
+              </div>
+            </aside>
+          </div>
+        </div>
+        <p class="demo-caption">
+          <span data-mode-label>Working tree</span>
+          <span>Illustrative product preview · no repository data leaves your machine</span>
+        </p>
+      </section>
+
+      <section id="features" class="features" aria-labelledby="features-title">
+        <div class="feature-intro">
+          <p class="eyebrow"><span></span> Why inline-chat</p>
+          <h2 id="features-title">Review is a conversation,<br />not a checklist.</h2>
+        </div>
+        <article class="feature feature-wide">
+          <span class="feature-number">01</span>
+          <div class="feature-icon" aria-hidden="true">
+            <span class="line-art"></span>
+            <i></i><i></i><i></i>
+          </div>
+          <div>
+            <h3>Context that does not drift</h3>
+            <p>
+              Attach questions and tasks to the exact line. When code moves,
+              stale anchors are marked instead of silently pointing somewhere else.
+            </p>
+          </div>
+        </article>
+        <article class="feature">
+          <span class="feature-number">02</span>
+          <div>
+            <h3>Three ways to review</h3>
+            <p>Inspect the working tree, compare against a base branch, or focus on one commit.</p>
+          </div>
+          <div class="mode-stack" aria-hidden="true">
+            <span>Working tree <i>⌘1</i></span>
+            <span>Against base <i>⌘2</i></span>
+            <span>Commit <i>⌘3</i></span>
+          </div>
+        </article>
+        <article class="feature feature-dark">
+          <span class="feature-number">03</span>
+          <div>
+            <h3>Agents join the thread</h3>
+            <p>
+              Bind a review session to Codex. Questions stay questions; explicit
+              tasks can become tested code changes.
+            </p>
+          </div>
+          <div class="agent-dialogue" aria-hidden="true">
+            <p><b>YOU</b> Why is this branch needed?</p>
+            <p><b>&gt;_</b> It handles repositories without an upstream ref.</p>
+          </div>
+        </article>
+        <article class="feature feature-local">
+          <span class="feature-number">04</span>
+          <div>
+            <h3>Local means local</h3>
+            <p>
+              The service binds to loopback. Sessions and comments stay in
+              <code>.git/inline-chat</code>, beside the work they describe.
+            </p>
+          </div>
+          <div class="orbit" aria-hidden="true"><span>⌂</span></div>
+        </article>
+      </section>
+
+      <section id="workflow" class="workflow" aria-labelledby="workflow-title">
+        <div class="workflow-copy">
+          <p class="eyebrow eyebrow-light"><span></span> From diff to decision</p>
+          <h2 id="workflow-title">A short loop for serious review.</h2>
+          <p>
+            Open a repository, choose the comparison, and talk where the change
+            actually lives. The history remains inspectable and portable.
+          </p>
+          <a href="https://github.com/Aitozi/inline-chat#run">Read the setup guide ↗</a>
+        </div>
+        <ol class="workflow-steps">
+          <li><span>1</span><div><strong>Open</strong><small>Select any local Git repository.</small></div></li>
+          <li><span>2</span><div><strong>Review</strong><small>Read the diff and comment on a line.</small></div></li>
+          <li><span>3</span><div><strong>Discuss</strong><small>Reply yourself or bring in an agent.</small></div></li>
+          <li><span>4</span><div><strong>Resolve</strong><small>Verify the change and close the thread.</small></div></li>
+        </ol>
+      </section>
+
+      <section class="closing">
+        <p class="eyebrow"><span></span> Open source · MIT</p>
+        <h2>Make the review<br /><em>worth reading.</em></h2>
+        <a class="button button-primary" href="https://github.com/Aitozi/inline-chat">
+          Explore inline-chat on GitHub <span>↗</span>
+        </a>
+      </section>
+    </main>
+
+    <footer>
+      <a class="wordmark" href="#top"><span class="wordmark-mark">i:</span><span>inline-chat</span></a>
+      <p>Local-first code review for humans and coding agents.</p>
+      <p>Not affiliated with or endorsed by OpenAI.</p>
+    </footer>
+
+    <div class="copy-toast" role="status" aria-live="polite">Copied to clipboard</div>
+    <script src="./script.js"></script>
+  </body>
+</html>
