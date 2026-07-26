@@ -19,13 +19,16 @@ Comments live in the reviewed repository:
 Prefer the project CLI:
 
 ```bash
-node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments list --open --json --repo <repo>
-node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments show <id> --json --repo <repo>
-node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments reply <id> --body "<markdown>" --repo <repo>
-node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments update <id> --body "<markdown>" --repo <repo>
-node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments resolve <id> --repo <repo>
-node /Users/bytedance/Documents/inline-talk/bin/inline-chat.js comments delete <id> --repo <repo>
+inline-chat comments list --open --json --repo <repo>
+inline-chat comments show <id> --json --repo <repo>
+inline-chat comments reply <id> --body "<markdown>" --repo <repo>
+inline-chat comments update <id> --body "<markdown>" --repo <repo>
+inline-chat comments resolve <id> --repo <repo>
+inline-chat comments delete <id> --repo <repo>
 ```
+
+When working from a source checkout without installing the CLI globally, replace
+`inline-chat` with `node ./bin/inline-chat.js`.
 
 ## Choose The Workflow
 
