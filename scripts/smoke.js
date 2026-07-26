@@ -129,6 +129,9 @@ assert.match(appStyles, /\.message-collapse-button/);
 assert.doesNotMatch(appScript, /shortId\(notification\.turnId\)/);
 assert.match(serverScript, /CODEX_RENOTIFY_AFTER_MS = 5 \* 60 \* 1000/);
 assert.doesNotMatch(appHtml, /codexThreadForm|Codex Thread|Bind/);
+assert.match(appHtml, /id="fileSummaryButton"/);
+assert.match(appScript, /addFileSummaryComments/);
+assert.match(serverScript, /\/api\/comments\/file-summaries/);
 assert.match(appScript, /handleCodeFindShortcut/);
 assert.match(appScript, /renderCodeSearchMarks/);
 assert.match(appScript, /findCodeButton/);
@@ -667,6 +670,42 @@ const apiSessionResponse = await fetch(`http://127.0.0.1:${address.port}/api/ses
 });
 const apiSessionPayload = await apiSessionResponse.json();
 assert.equal(apiSessionPayload.session.title, "API working review");
+const fileSummaryDir = fs.mkdtempSync(path.join(os.tmpdir(), "inline-chat-file-summary-"));
+execFileSync("git", ["init"], { cwd: fileSummaryDir, stdio: "ignore" });
+fs.writeFileSync(path.join(fileSummaryDir, "alpha.js"), "export const alpha = 1;\n", "utf8");
+fs.writeFileSync(path.join(fileSummaryDir, "beta.js"), "export const beta = 1;\n", "utf8");
+execFileSync("git", ["add", "."], { cwd: fileSummaryDir, stdio: "ignore" });
+execFileSync("git", ["commit", "-m", "summary base"], { cwd: fileSummaryDir, env: gitEnv, stdio: "ignore" });
+fs.writeFileSync(path.join(fileSummaryDir, "alpha.js"), "export const alpha = 2;\n", "utf8");
+fs.writeFileSync(path.join(fileSummaryDir, "beta.js"), "export const beta = 2;\n", "utf8");
+const fileSummarySession = createReviewSession(fileSummaryDir, {
+  reviewTarget: normalizeReviewTarget(fileSummaryDir, { mode: "working" }),
+  title: "File summaries",
+});
+const fileSummaryResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/file-summaries?repo=${encodeURIComponent(fileSummaryDir)}`, {
+  method: "POST",
+  body: JSON.stringify({ sessionId: fileSummarySession.id }),
+  headers: { "content-type": "application/json" },
+});
+const fileSummaryPayload = await fileSummaryResponse.json();
+assert.equal(fileSummaryResponse.status, 201);
+assert.deepEqual(fileSummaryPayload.created.map((comment) => comment.filePath), ["alpha.js", "beta.js"]);
+assert.equal(fileSummaryPayload.created.every((comment) => comment.kind === "file-summary"), true);
+assert.equal(fileSummaryPayload.created.every((comment) => comment.startLine === 1), true);
+assert.equal(fileSummaryPayload.created.every((comment) => /主要改动/.test(comment.thread[0].body)), true);
+const repeatedFileSummaryResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments/file-summaries?repo=${encodeURIComponent(fileSummaryDir)}`, {
+  method: "POST",
+  body: JSON.stringify({ sessionId: fileSummarySession.id }),
+  headers: { "content-type": "application/json" },
+});
+const repeatedFileSummaryPayload = await repeatedFileSummaryResponse.json();
+assert.equal(repeatedFileSummaryResponse.status, 200);
+assert.deepEqual(repeatedFileSummaryPayload.created, []);
+assert.deepEqual(repeatedFileSummaryPayload.skipped, ["alpha.js", "beta.js"]);
+await waitFor(() => codexNotifications.length === 2, "file summary comments should notify Codex in the background");
+assert.equal(codexNotifications.every((payload) => payload.session.id === fileSummarySession.id), true);
+assert.deepEqual(codexNotifications.map((payload) => payload.threadId), ["", "019e-auto-thread"]);
+codexNotifications.length = 0;
 const sessionCommentsResponse = await fetch(`http://127.0.0.1:${address.port}/api/comments?repo=${encodeURIComponent(dir)}&session=${encodeURIComponent(firstSession.id)}&mode=base&base=${encodeURIComponent(defaultBranch)}`);
 const sessionCommentsPayload = await sessionCommentsResponse.json();
 assert.deepEqual(sessionCommentsPayload.comments.map((item) => item.id), [firstSessionComment.id]);

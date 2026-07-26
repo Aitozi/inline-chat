@@ -660,6 +660,25 @@ body.is-resizing-file-panel {
   padding: 0 14px;
 }
 
+.files-header-actions {
+  align-items: center;
+  display: inline-flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.file-summary-button {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--panel-border));
+  color: var(--accent-strong);
+  font-size: 11px;
+  min-height: 27px;
+  padding: 0 7px;
+}
+
+.file-summary-button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
 .comments-header {
   flex-wrap: wrap;
   gap: 8px;
