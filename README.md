@@ -308,3 +308,7 @@ The draft skill for agent/comment interaction is stored at
 - avoid editing another person's reviewed code unless explicitly authorized;
 - modify code, validate, and reply in agent-directed review mode while leaving
   comments open for user confirmation.
+
+## License
+
+inline-chat is released under the [MIT License](LICENSE).

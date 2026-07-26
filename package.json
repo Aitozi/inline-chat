@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Local inline review app for Codex workflows.",
   "author": "inline-chat contributors",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "bin": {
