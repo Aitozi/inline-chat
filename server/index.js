@@ -34,6 +34,7 @@ const defaultCodexNotifier = createCodexNotifier();
 const CODEX_RENOTIFY_AFTER_MS = 5 * 60 * 1000;
 const CODEX_REPLY_WAIT_TIMEOUT_MS = 30 * 60 * 1000;
 const CODEX_REPLY_WAIT_INTERVAL_MS = 2000;
+const codexNotificationChains = new Map();
 
 const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
@@ -282,6 +283,41 @@ async function routeApi({
     return;
   }
 
+  if (request.method === "POST" && url.pathname === "/api/comments/file-summaries") {
+    const body = await readBody(request);
+    const sessionId = body.sessionId;
+    if (!sessionId) return sendJson(response, 400, { error: "Missing session id." });
+    const session = getReviewSession(repoRoot, sessionId);
+    const reviewTarget = refreshLiveReviewTarget(repoRoot, session.reviewTarget);
+    const files = getReviewDiff(repoRoot, reviewTarget);
+    const summarizedFiles = new Set(
+      listComments(repoRoot, { sessionId })
+        .filter((comment) => comment.kind === "file-summary")
+        .map((comment) => comment.filePath),
+    );
+    const skipped = files.filter((file) => summarizedFiles.has(file.path)).map((file) => file.path);
+    const created = files
+      .filter((file) => !summarizedFiles.has(file.path))
+      .map((file) => createComment(repoRoot, buildFileSummaryCommentInput(file, sessionId, reviewTarget)));
+    const notifications = await Promise.all(created.map((comment) =>
+      notifyAndRecordCodexForReply({
+        repoRoot,
+        comment,
+        notify: true,
+        codexNotifier,
+        replyBaseUrl,
+        codexReplyWaitTimeoutMs,
+        codexReplyWaitIntervalMs,
+      }),
+    ));
+    sendJson(response, created.length ? 201 : 200, {
+      created: created.map((comment) => getComment(repoRoot, comment.id)),
+      skipped,
+      notifications,
+    });
+    return;
+  }
+
   if (request.method === "POST" && url.pathname === "/api/comments/notify-pending") {
     const body = await readBody(request);
     const sessionId = body.sessionId ?? url.searchParams.get("session");
@@ -414,8 +450,9 @@ async function notifyAndRecordCodexForReply({
     ...queuedNotification,
     messageId: latest.id,
   });
-  void notifyCodexForReply({
+  void enqueueCodexNotification({
     repoRoot,
+    comment,
     commentId: comment.id,
     messageId: latest.id,
     notify,
@@ -425,6 +462,22 @@ async function notifyAndRecordCodexForReply({
     codexReplyWaitIntervalMs,
   });
   return queuedNotification;
+}
+
+function enqueueCodexNotification(options) {
+  const sessionKey = options.comment.sessionId
+    ? `${options.repoRoot}\u0000${options.comment.sessionId}`
+    : null;
+  if (!sessionKey) return notifyCodexForReply(options);
+  const previous = codexNotificationChains.get(sessionKey) ?? Promise.resolve();
+  const run = previous.catch(() => {}).then(() => notifyCodexForReply(options));
+  const tracked = run.finally(() => {
+    if (codexNotificationChains.get(sessionKey) === tracked) {
+      codexNotificationChains.delete(sessionKey);
+    }
+  });
+  codexNotificationChains.set(sessionKey, tracked);
+  return tracked;
 }
 
 async function notifyCodexForReply({
@@ -607,6 +660,36 @@ function enrichReviewDiffFiles(repoRoot, files, reviewTarget) {
     ...file,
     lineCount: reviewFileLineCount(repoRoot, file.path, reviewTarget),
   }));
+}
+
+function buildFileSummaryCommentInput(file, sessionId, reviewTarget) {
+  const lines = file.hunks.flatMap((hunk) => hunk.lines);
+  const changedLines = lines.filter((line) => line.type === "add" || line.type === "delete");
+  const anchor = changedLines.find((line) => line.newLine != null)
+    ?? lines.find((line) => line.newLine != null)
+    ?? changedLines[0]
+    ?? lines[0]
+    ?? { newLine: 1, content: "" };
+  const anchorIndex = Math.max(0, lines.indexOf(anchor));
+  const startLine = anchor.newLine ?? anchor.oldLine ?? 1;
+  const selectedText = changedLines
+    .map((line) => `${line.type === "add" ? "+" : "-"}${line.content}`)
+    .join("\n")
+    .slice(0, 6000);
+  return {
+    filePath: file.path,
+    sessionId,
+    reviewTarget,
+    kind: "file-summary",
+    side: anchor.newLine != null ? "working" : "base",
+    startLine,
+    endLine: startLine,
+    selectedText,
+    contextBefore: lines.slice(Math.max(0, anchorIndex - 3), anchorIndex).map((line) => line.content),
+    contextAfter: lines.slice(anchorIndex + 1, anchorIndex + 4).map((line) => line.content),
+    intent: "question",
+    body: "请介绍此文件在本次 review 中的主要改动内容，并说明行为影响以及需要关注的兼容性或风险。",
+  };
 }
 
 function reviewFileLineCount(repoRoot, filePath, reviewTarget) {

@@ -3,6 +3,7 @@ import { formatChangedLineSummary } from "./file-change-summary.js";
 import { getReplyDraft, normalizeReplyDraft, saveReplyDraft } from "./reply-draft.js";
 import { codexThreadUrl } from "./codex-thread-link.js";
 import { shouldDeferCommentRefresh } from "./comment-refresh.js";
+import { isCommentOutdated, locateCommentInDiff } from "./comment-location.js";
 
 const pageParams = new URLSearchParams(window.location.search);
 const appName = "inline-chat";
@@ -100,6 +101,7 @@ const elements = {
   baseControl: document.querySelector("#baseControl"),
   commitControl: document.querySelector("#commitControl"),
   fileCount: document.querySelector("#fileCount"),
+  fileSummaryButton: document.querySelector("#fileSummaryButton"),
   fileSearch: document.querySelector("#fileSearch"),
   fileSearchMeta: document.querySelector("#fileSearchMeta"),
   fileList: document.querySelector("#fileList"),
@@ -410,6 +412,7 @@ function showRepoError(message) {
 }
 
 elements.refreshButton.addEventListener("click", () => refresh({ triggerCodex: true }));
+elements.fileSummaryButton.addEventListener("click", addFileSummaryComments);
 elements.prevCommentButton.addEventListener("click", () => jumpComment("previous"));
 elements.nextCommentButton.addEventListener("click", () => jumpComment("next"));
 elements.toggleCommentsPanel.addEventListener("click", () => setCommentsCollapsed(!state.commentsCollapsed));
@@ -769,10 +772,13 @@ function setCommentsCollapsed(collapsed) {
 
 function renderRepo() {
   const totals = diffTotals();
-  elements.repoMeta.replaceChildren(
-    el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
+  const commitSummaries = [
     renderCommitSummary("Current", state.reviewCommits.current),
     renderCommitSummary("Base", state.reviewCommits.base),
+  ].filter(Boolean);
+  elements.repoMeta.replaceChildren(
+    el("span", { className: "repo-path", title: state.repo.repoRoot }, state.repo.repoRoot),
+    ...commitSummaries,
     el("span", { className: "repo-stats" },
       el("span", { className: "stat-add" }, `+${totals.additions}`),
       el("span", { className: "stat-delete" }, `-${totals.deletions}`),
@@ -932,6 +938,7 @@ function hideBaseResults() {
 }
 
 function renderFiles() {
+  renderFileSummaryButton();
   elements.fileList.replaceChildren();
   const visibleFiles = filteredDiffFiles();
   const search = normalizedFileSearch();
@@ -951,6 +958,36 @@ function renderFiles() {
   const tree = compactFileTree(buildFileTree(visibleFiles), true);
   for (const child of sortedTreeChildren(tree.children)) {
     elements.fileList.append(renderTreeNode(child, 0));
+  }
+}
+
+function renderFileSummaryButton() {
+  const canSummarize = Boolean(state.currentSession?.id && state.diffFiles.length);
+  elements.fileSummaryButton.disabled = !canSummarize || elements.fileSummaryButton.dataset.busy === "true";
+  elements.fileSummaryButton.title = canSummarize
+    ? "Add one Codex summary comment for each changed file that has not been summarized yet"
+    : "Open a review session with changed files to add summaries";
+}
+
+async function addFileSummaryComments() {
+  if (!state.currentSession?.id || !state.diffFiles.length) return;
+  const button = elements.fileSummaryButton;
+  button.dataset.busy = "true";
+  button.disabled = true;
+  const originalText = button.textContent;
+  button.textContent = "Adding summaries…";
+  try {
+    await postJson("/api/comments/file-summaries", {
+      sessionId: state.currentSession.id,
+    });
+    await refresh({ preserveScroll: true });
+  } catch (error) {
+    console.error(`Failed to add file summary comments: ${error.message}`);
+    button.title = error.message;
+  } finally {
+    delete button.dataset.busy;
+    button.textContent = originalText;
+    renderFileSummaryButton();
   }
 }
 
@@ -1571,28 +1608,13 @@ function annotateComments(currentComments, allComments) {
       ...merged,
       currentStartLine: location?.lineNumber ?? null,
       outOfScope,
-      outdated: !outOfScope && (Boolean(merged.targetChanged) || !location),
+      outdated: !outOfScope && isCommentOutdated(merged, location),
     };
   });
 }
 
 function locateComment(comment) {
-  const file = state.diffFiles.find((item) => item.path === comment.filePath);
-  if (!file) return null;
-  const lines = file.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.newLine !== null);
-  const exact = lines.find((line) =>
-    line.newLine === comment.startLine
-    && (!comment.selectedText || line.content === comment.selectedText)
-  );
-  if (exact) return { lineNumber: exact.newLine };
-  if (!comment.selectedText) return null;
-  const sameLineContainingSelection = lines.find((line) =>
-    line.newLine === comment.startLine
-    && line.content.includes(comment.selectedText)
-  );
-  if (sameLineContainingSelection) return { lineNumber: sameLineContainingSelection.newLine };
-  const fuzzy = lines.find((line) => line.content === comment.selectedText);
-  return fuzzy ? { lineNumber: fuzzy.newLine } : null;
+  return locateCommentInDiff(state.diffFiles, comment);
 }
 
 function renderCommentsPanel(options = {}) {

@@ -104,7 +104,10 @@
         <aside class="files-panel">
           <div class="panel-header">
             <span>Files</span>
-            <span id="fileCount"></span>
+            <span class="files-header-actions">
+              <button id="fileSummaryButton" class="file-summary-button" type="button" title="Add one Codex summary comment for every changed file that has not been summarized yet">Summarize changes</button>
+              <span id="fileCount"></span>
+            </span>
           </div>
           <div class="file-search-bar">
             <input id="fileSearch" class="file-search" type="search" placeholder="Search files..." autocomplete="off" spellcheck="false" />

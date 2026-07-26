@@ -348,6 +348,7 @@ export function createComment(repoRoot, input) {
     contextAfter: input.contextAfter ?? [],
     sessionId: input.sessionId ?? null,
     reviewTarget: normalizeReviewTarget(repoRoot, input.reviewTarget ?? { mode: "working" }),
+    kind: input.kind ?? null,
     intent: normalizeCommentIntent(input.intent),
     status: "open",
     createdAt: now,
