@@ -11,8 +11,10 @@
   "scripts": {
     "app": "macos/scripts/run-native-app.sh",
     "app:pack": "macos/scripts/build-native-app.sh",
+    "app:release": "macos/scripts/package-release.sh",
     "start": "node ./bin/inline-chat.js serve",
     "cli": "node ./bin/inline-chat.js",
+    "test": "node --test && npm run smoke",
     "service:start": "node ./bin/inline-chat.js service start",
     "service:restart": "node ./bin/inline-chat.js service restart",
     "service:stop": "node ./bin/inline-chat.js service stop",
