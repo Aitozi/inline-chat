@@ -39,6 +39,8 @@ prepare_node_binary() {
     return
   fi
 
+  mkdir -p "$ROOT/dist"
+
   local archive_name="node-v$NODE_VERSION-darwin-$NODE_ARCH.tar.gz"
   local runtime_dir="$ROOT/dist/node-v$NODE_VERSION-darwin-$NODE_ARCH"
   local runtime_binary="$runtime_dir/bin/node"
